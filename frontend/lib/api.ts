@@ -11,6 +11,30 @@ export interface QuestionResponse {
   confidence: string
 }
 
+export interface OperatorRulePreview {
+  question: string
+  match: {
+    rule_id: string
+    match_type: string
+    matched_keyword: string
+    priority: number
+    response: string
+  } | null
+}
+
+export async function previewOperatorRule(
+  question: string, signal?: AbortSignal
+): Promise<OperatorRulePreview> {
+  const response = await fetch(`${API_BASE_URL}/api/rules/preview`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ question: question.trim() }),
+    signal,
+  })
+  if (!response.ok) throw new Error(`API error: ${response.status}`)
+  return response.json()
+}
+
 export interface RetrievalPreview {
   question: string
   channel_id: string | null

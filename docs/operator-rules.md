@@ -68,6 +68,11 @@ config never stops the backend from starting.
 
 ## Preview the winning rule
 
+Open `Operator rules` in the dashboard, enter a question and select
+`Preview rule`. A match shows the rule ID, match type, matched pattern, priority and
+approved response. An unmatched question is shown separately from a failed
+request, which can be retried. Editing the question clears the old result.
+
 `POST /api/rules/preview` uses the backend's loaded matcher to show which rule
 would answer a question. It does not retrieve chunks, generate an answer,
 submit a Pi job, write to the database or send a Slack message. An unmatched

@@ -4,13 +4,14 @@ import { useState } from 'react'
 import ConversationsPanel from '@/components/conversations-panel'
 import RetrievalPanel from '@/components/retrieval-panel'
 import DocumentsPanel from '@/components/documents-panel'
+import OperatorRulesPanel from '@/components/operator-rules-panel'
 import { askQuestion } from '@/lib/api'
 
 export default function Home() {
   const [question, setQuestion] = useState('')
   const [answer, setAnswer] = useState('')
   const [loading, setLoading] = useState(false)
-  const [activeTab, setActiveTab] = useState<'ask' | 'documents' | 'conversations' | 'retrieval'>('ask')
+  const [activeTab, setActiveTab] = useState<'ask' | 'documents' | 'conversations' | 'retrieval' | 'rules'>('ask')
   const handleAsk = async () => {
     if (!question.trim()) return
 
@@ -81,6 +82,16 @@ export default function Home() {
             >
               Retrieval
             </button>
+            <button
+              onClick={() => setActiveTab('rules')}
+              className={`px-6 py-2 rounded-md transition-colors ${
+                activeTab === 'rules'
+                  ? 'bg-primary-500 text-white'
+                  : 'text-gray-600 hover:bg-gray-100'
+              }`}
+            >
+              Operator rules
+            </button>
           </div>
         </div>
 
@@ -147,6 +158,7 @@ export default function Home() {
 
         {activeTab === 'conversations' && <ConversationsPanel />}
         {activeTab === 'retrieval' && <RetrievalPanel />}
+        {activeTab === 'rules' && <OperatorRulesPanel />}
 
         <footer className="mt-16 text-center text-gray-600">
           <p className="mb-2">
