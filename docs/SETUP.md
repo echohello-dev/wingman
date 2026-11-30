@@ -2,7 +2,8 @@
 
 This guide starts Wingman on a single machine. You need Git, Docker with the
 Compose plugin, permission to install a Slack app in your workspace, and an
-OpenRouter or OpenAI API key. Run the commands from the repository root.
+OpenAI API key for document indexing and retrieval. You can use OpenAI or
+OpenRouter for answer generation. Run the commands from the repository root.
 
 ## Set up the Slack app
 
@@ -28,7 +29,7 @@ as code.
 ```bash
 git clone https://github.com/echohello-dev/wingman.git
 cd wingman
-cp .env.example .env
+(umask 077 && cp .env.example .env)
 ```
 
 Set these values in `.env` and keep the file private.
@@ -40,10 +41,22 @@ Set these values in `.env` and keep the file private.
 | `SLACK_SIGNING_SECRET` | The signing secret from **Basic Information** |
 | `PI_RUNTIME_TOKEN` | A shared secret for Wingman and Pi Durable. Generate it with `openssl rand -hex 32`. |
 
-For OpenRouter, set `OPENROUTER_API_KEY` and keep `LLM_MODEL=openai/gpt-4.1`.
-For OpenAI, clear the example `OPENROUTER_API_KEY`, set `OPENAI_API_KEY`,
-and set `LLM_MODEL=gpt-4.1`. See [Pi Durable configuration](pi-runtime.md#run-with-docker)
-for other supported model settings.
+| Answer provider | Credentials and model |
+| --- | --- |
+| OpenRouter | Set `OPENROUTER_API_KEY` and keep `LLM_MODEL=openai/gpt-4.1`. Set `OPENAI_API_KEY` for indexing and retrieval. |
+| OpenAI | Set `OPENAI_API_KEY`, clear the example `OPENROUTER_API_KEY`, and set `LLM_MODEL=gpt-4.1`. The same OpenAI key serves both purposes. |
+
+The runtime selects OpenRouter when `OPENROUTER_API_KEY` is set, unless you
+set `PI_PROVIDER` explicitly. Indexing and retrieval use the OpenAI embeddings
+endpoint independently of that choice. Other runtime providers are covered in
+[Pi Durable configuration](pi-runtime.md#run-with-docker).
+
+Compose loads the root `.env` into the backend, bot, runtime and frontend
+containers. Keep access to the file and Docker host limited to trusted
+operators. Bare `docker compose config` prints the resolved environment, so
+use `docker compose config --quiet` to validate the file without printing
+credential values. After editing credentials, rerun the startup commands
+below in order so Compose recreates the affected containers with the new values.
 
 Keep the example's Compose addresses for PostgreSQL and Chroma. Compose sets
 `PI_RUNTIME_URL` to the internal runtime address. Before starting, check that

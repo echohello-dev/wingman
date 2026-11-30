@@ -59,18 +59,12 @@ SLACK_APP_TOKEN=xapp-xxx
 SLACK_SIGNING_SECRET=xxx
 ```
 
-**Installation process:**
-1. Run `mise run tf-apply` (Terraform creates the app definition)
-2. Go to [api.slack.com/apps](https://api.slack.com/apps) and select your app
-3. Click **"Install to Workspace"** button
-4. Click **"Allow"**
-5. After installation, go to **OAuth & Permissions** → Copy **Bot User OAuth Token** (xoxb-...)
-6. Go to **Basic Information** → **App-Level Tokens** → Click **"Generate Token and Scopes"**
-   - Name it (e.g., "Socket Mode")
-   - Add scope: `connections:write`
-   - Copy the token (xapp-...)
-7. Go to **Basic Information** → Copy **Signing Secret**
-8. Add all three to `.env` and run `mise run tf-sync-vars`
+For app installation, follow the [Slack app quickstart](SETUP.md#set-up-the-slack-app).
+Supply the tokens through the deployment's configuration. See [Compose configuration](SETUP.md#configure-wingman)
+or [Helm Secrets](kubernetes.md#secrets).
+
+The Terraform Cloud credential sync is optional for installations that use
+the [Terraform workflow](terraform.md).
 
 ### HTTP Mode (Production) ✅ Recommended for Production
 

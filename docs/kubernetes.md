@@ -36,11 +36,11 @@ before they start, which mirrors the `depends_on` conditions in
 
 ## Install
 
-Write the values you need to a file. Secrets are the only part you have to
-supply, everything else has a working default.
+Keep your values file outside the checkout and restrict access to your user
+account. The example uses OpenRouter for answers and OpenAI for embeddings.
 
 ```yaml
-# values.yaml
+# /path/to/private-values.yaml
 image:
   tag: "1.1.0"
 
@@ -49,11 +49,13 @@ secrets:
   slackAppToken: xapp-...
   slackSigningSecret: ...
   openRouterApiKey: sk-or-...
+  openAIApiKey: sk-...
   piRuntimeToken: replace-with-a-random-local-secret
   postgresPassword: replace-with-a-random-local-secret
 ```
 
-Generate the two random values rather than typing them by hand:
+Run this command twice to generate separate values for `piRuntimeToken` and
+`postgresPassword`.
 
 ```bash
 openssl rand -hex 24
@@ -64,7 +66,7 @@ Install the chart into its own namespace:
 ```bash
 helm upgrade --install wingman deploy/kubernetes/wingman \
   --namespace wingman --create-namespace \
-  --values values.yaml
+  --values /path/to/private-values.yaml
 ```
 
 Watch the rollout and check the API:
@@ -82,39 +84,47 @@ the `/wingman` command.
 
 ## Secrets
 
-Every value under `secrets` lands in a Kubernetes Secret named
-`wingman-secrets`. The backend, the bot and the runtime all read it, so the
-Slack bot token and the runtime token reach the processes that need them.
+The chart renders a Kubernetes Secret named `wingman-secrets` for the release
+above. The backend, bot, runtime and bundled PostgreSQL pods load its keys as
+environment variables.
 
 | Value | Needed by | Notes |
 |-------|-----------|-------|
-| `secrets.slackBotToken` | bot, runtime | The `xoxb-` token. The runtime posts the replies. |
+| `secrets.slackBotToken` | backend, bot, runtime | The `xoxb-` token. The runtime posts the replies. |
 | `secrets.slackAppToken` | bot | The `xapp-` token for Socket Mode. |
-| `secrets.slackSigningSecret` | backend | Verifies the Slack request signatures. |
-| `secrets.openRouterApiKey` | backend, runtime | Or `secrets.openAIApiKey`, not both. |
-| `secrets.piRuntimeToken` | backend, runtime | The same value in both. The backend and the runtime authenticate each other with it. |
+| `secrets.slackSigningSecret` | backend, bot | Configures Slack Bolt request verification. |
+| `secrets.openRouterApiKey` | runtime | Selects OpenRouter for answer generation when set. |
+| `secrets.openAIApiKey` | backend, bot, runtime | Used for embeddings and for answer generation when OpenAI is selected. |
+| `secrets.piRuntimeToken` | backend, bot, runtime | Shared bearer token for requests to the runtime. |
 | `secrets.postgresPassword` | postgres | Only used when `postgres.enabled` is true. |
 | `secrets.databaseUrl` | backend, bot | Only used when `postgres.enabled` is false. |
 
-Two things to know about how Helm handles these values. The chart renders the
-Secret from plain text, and Helm stores every value it renders in the release
-secret in the namespace. Anyone who can read the release secret can read the
-tokens. For anything beyond a trial install, keep the values out of Helm
-entirely and let a secret manager own them. Sealed Secrets, the External
-Secrets Operator and the Secrets Store CSI Driver all work, and the chart
-leaves the existing `wingman-secrets` Secret alone if you create it yourself
-first and turn `serviceAccount` management off.
+To use OpenAI for answers as well as embeddings, omit `secrets.openRouterApiKey`
+and set `config.llmModel` to `gpt-4.1`.
 
-Rotate a token by updating the Secret and restarting the pods that read it:
+Helm 3 stores supplied values in its release Secrets by default, including
+values from earlier revisions. Restrict access to both the application's Secret
+and the Helm release history. Keep the private values file and rendered manifests
+out of source control and shared logs. The chart manages its own Secret even
+when `serviceAccount.create` is false. Using an externally managed Secret
+requires changing the chart. See [Helm release storage](https://helm.sh/docs/v3/topics/advanced/#storage-backends).
+
+To rotate Slack, provider or runtime credentials, update the private values
+file, upgrade the release and restart the deployments to load the new values.
+A shared runtime token change can briefly interrupt requests during the rollout.
 
 ```bash
-helm upgrade wingman deploy/kubernetes/wingman --namespace wingman --reuse-values \
-  --set secrets.slackBotToken=xoxb-...
-kubectl --namespace wingman rollout restart deploy/wingman-bot deploy/wingman-runtime
+helm upgrade wingman deploy/kubernetes/wingman --namespace wingman \
+  --values /path/to/private-values.yaml
+kubectl --namespace wingman rollout restart \
+  deploy/wingman-backend deploy/wingman-bot deploy/wingman-runtime
 ```
 
-The database password is embedded in the connection URL, so keep it to URL
-safe characters. `openssl rand -hex 24` gives you a safe value.
+The bundled database password is embedded in the connection URL, so use
+URL-safe characters. For an existing database, coordinate the role password
+change in PostgreSQL with the Helm values update. The bundled image reads
+`POSTGRES_PASSWORD` when initialising an empty data directory. See the
+[PostgreSQL image documentation](https://hub.docker.com/_/postgres#environment-variables).
 
 ## External database and vector store
 
@@ -222,7 +232,7 @@ that the checks fail when the chart is broken.
 
 | | Docker Compose | Kubernetes |
 |---|---|---|
-| Secrets | A `.env` file | A Kubernetes Secret, or a secret manager |
+| Secrets | A `.env` file | A chart-managed Kubernetes Secret |
 | Storage | Named volumes | Persistent volume claims |
 | Updates | `docker compose pull` and `up` | `helm upgrade` |
 | Scaling | One container per service | `replicaCount` per component |
