@@ -65,6 +65,25 @@ inspection; after fixing the cause, submit a new request ID to run the question
 again. Do not automatically replay a delivery failure without checking Slack,
 since a lost acknowledgement may mean the original message was already posted.
 
+Job inspection also returns a `deliveries` array. Each acknowledged Slack reply
+has a `channel`, its own `message_ts` (not the parent thread timestamp), and a
+`delivered_at` time in Unix milliseconds. Receipts are stored with the job's
+question and answer in `jobs.sqlite`, in the same transaction that completes
+delivery. Repeated acknowledgements of the same reply are deduplicated; distinct
+acknowledged replies are retained. Failure notifications also have receipts, but
+their jobs remain `failed` with `result.generation_failed` set.
+
+The receipt table is created automatically when opening an existing job database.
+Older completed jobs and API-only jobs return an empty array; historical reply
+timestamps cannot be recovered from the previous storage format. Reaction
+feedback collection and a feedback review surface are not implemented yet.
+
+Delivery remains at-least-once. A crash or lost acknowledgement after Slack posts
+a message can leave a reply without a local receipt. Failed requests, including
+acknowledgements missing a channel or message timestamp, follow the existing retry
+policy and reuse the same client message ID. Receipt storage does not reconcile
+unacknowledged replies or guarantee that Slack suppresses duplicate posts.
+
 Pi history replaces the old conversation timeout/window behaviour for new turns.
 Old PostgreSQL history remains readable but is not imported automatically. Slack
 uses final messages; the earlier temporary progress streams are no longer used.
