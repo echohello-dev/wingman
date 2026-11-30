@@ -48,7 +48,10 @@ test('outbox resumes after restart without regenerating answer; retry admits onl
     jobs = new Jobs(path);
     jobs.db.prepare('UPDATE jobs SET retry_at=0').run();
     let delivered;
-    await processJob(jobs, jobs.next(), answer, async (_id, _target, text) => { delivered = text; });
+    await processJob(jobs, jobs.next(), answer, async (_id, _target, text) => {
+      delivered = text;
+      return { channel: 'C1', message_ts: '2.3' };
+    });
     assert.equal(calls, 1);
     assert.equal(delivered, 'Persisted');
     assert.equal(jobs.get(job.id).status, 'done');
@@ -91,7 +94,7 @@ test('pinned operator answer is delivered without calling the model', async () =
     let calls = 0;
     let delivered;
     await processJob(jobs, job, async () => { calls++; throw new Error('model must not run'); },
-      async (_id, _target, text) => { delivered = text; });
+      async (_id, _target, text) => { delivered = text; return { channel: 'C1', message_ts: '2.3' }; });
     assert.equal(calls, 0);
     assert.equal(delivered, 'Use the portal.');
     assert.equal(jobs.get(job.id).status, 'done');
@@ -107,7 +110,7 @@ test('model failure sends a persisted Slack failure notification', async () => {
     const job = jobs.submit({ ...payload, slack: { channel: 'C1' } });
     let text;
     await processJob(jobs, job, async () => { throw new Error('Provider failed'); },
-      async (_id, _target, answer) => { text = answer; });
+      async (_id, _target, answer) => { text = answer; return { channel: 'C1', message_ts: '2.3' }; });
     assert.match(text, /couldn't complete/);
     assert.equal(jobs.get(job.id).status, 'failed');
     assert.equal(jobs.next(), undefined);
@@ -126,7 +129,7 @@ test('a rule that includes context is summarised by the model', async () => {
       calls++;
       assert.equal(jobPayload.operator_answer, 'Use the portal.');
       return { answer: 'Portal steps, plus Reference.', sources: jobPayload.sources, confidence: 'high' };
-    }, async (_id, _target, text) => { delivered = text; });
+    }, async (_id, _target, text) => { delivered = text; return { channel: 'C1', message_ts: '2.3' }; });
     assert.equal(calls, 1);
     assert.equal(delivered, 'Portal steps, plus Reference.');
     assert.equal(jobs.get(job.id).status, 'done');

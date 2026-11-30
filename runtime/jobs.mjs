@@ -4,11 +4,16 @@ import { createHash } from 'node:crypto';
 export class Jobs {
   constructor(path) {
     this.db = new DatabaseSync(path);
-    this.db.exec(`PRAGMA journal_mode=WAL; PRAGMA synchronous=FULL;
+    this.db.exec(`PRAGMA journal_mode=WAL; PRAGMA synchronous=FULL; PRAGMA foreign_keys=ON;
       CREATE TABLE IF NOT EXISTS jobs (
         id TEXT PRIMARY KEY, payload TEXT NOT NULL, status TEXT NOT NULL DEFAULT 'pending',
         result TEXT, error TEXT, attempts INTEGER NOT NULL DEFAULT 0,
         retry_at INTEGER NOT NULL DEFAULT 0, created_at INTEGER NOT NULL
+      );
+      CREATE TABLE IF NOT EXISTS slack_deliveries (
+        job_id TEXT NOT NULL REFERENCES jobs(id), channel TEXT NOT NULL,
+        message_ts TEXT NOT NULL, delivered_at INTEGER NOT NULL,
+        PRIMARY KEY (job_id, channel, message_ts)
       )`);
   }
   submit(payload) {
@@ -30,7 +35,11 @@ export class Jobs {
   }
   get(id) {
     const row = this.db.prepare('SELECT * FROM jobs WHERE id=?').get(id);
-    return row && { ...row, payload: JSON.parse(row.payload), result: row.result && JSON.parse(row.result) };
+    return row && {
+      ...row, payload: JSON.parse(row.payload), result: row.result && JSON.parse(row.result),
+      deliveries: this.db.prepare(`SELECT channel,message_ts,delivered_at FROM slack_deliveries
+        WHERE job_id=? ORDER BY delivered_at,rowid`).all(id).map(row => ({ ...row })),
+    };
   }
   next() {
     const row = this.db.prepare(`SELECT id FROM jobs WHERE status IN ('pending','delivering')
@@ -41,11 +50,22 @@ export class Jobs {
     this.db.prepare('UPDATE jobs SET result=?,status=?,error=NULL WHERE id=?')
       .run(JSON.stringify(result), slack ? 'delivering' : 'done', id);
   }
-  delivered(id, generationFailed = false) {
-    if (generationFailed) {
-      this.db.prepare("UPDATE jobs SET status='failed',error='Generation failed' WHERE id=?").run(id);
-    } else {
-      this.db.prepare("UPDATE jobs SET status='done',error=NULL WHERE id=?").run(id);
+  delivered(id, receipt, generationFailed = false) {
+    if (!receipt || typeof receipt.channel !== 'string' || !receipt.channel.trim() ||
+        typeof receipt.message_ts !== 'string' || !receipt.message_ts.trim()) {
+      throw new Error('Slack acknowledgement is missing its message identity');
+    }
+    this.db.exec('BEGIN IMMEDIATE');
+    try {
+      this.db.prepare(`INSERT INTO slack_deliveries(job_id,channel,message_ts,delivered_at)
+        VALUES(?,?,?,?) ON CONFLICT(job_id,channel,message_ts) DO NOTHING`)
+        .run(id, receipt.channel, receipt.message_ts, Date.now());
+      this.db.prepare('UPDATE jobs SET status=?,error=? WHERE id=?')
+        .run(generationFailed ? 'failed' : 'done', generationFailed ? 'Generation failed' : null, id);
+      this.db.exec('COMMIT');
+    } catch (error) {
+      this.db.exec('ROLLBACK');
+      throw error;
     }
   }
   failed(id, error) {
@@ -87,8 +107,8 @@ export async function processJob(jobs, job, answer, deliver) {
   }
   if (job.payload.slack) {
     try {
-      await deliver(job.id, job.payload.slack, job.result.answer);
-      jobs.delivered(job.id, job.result.generation_failed);
+      const receipt = await deliver(job.id, job.payload.slack, job.result.answer);
+      jobs.delivered(job.id, receipt, job.result.generation_failed);
     } catch (error) {
       jobs.deliveryFailed(job.id, error.message);
     }
