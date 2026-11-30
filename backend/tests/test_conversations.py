@@ -182,6 +182,99 @@ class TestListConversations:
         assert data == {"items": [], "total": 0, "limit": 50, "offset": 0}
 
 
+class TestConversationSearch:
+    @pytest.mark.parametrize("query", ["vpn", "VPN", "  vPn\t "])
+    def test_matches_older_question_without_narrowing_summary(self, query):
+        unfiltered = client.get("/api/conversations").json()
+        expected = next(item for item in unfiltered["items"] if item["conversation_id"] == "conv-a")
+        response = client.get("/api/conversations", params={"q": query})
+        assert response.status_code == 200
+        assert response.json() == {"items": [expected], "total": 1, "limit": 50, "offset": 0}
+        assert expected["message_count"] == 3
+        assert expected["last_message_preview"] == "Thanks, that worked."
+
+    def test_matches_assistant_answer(self):
+        data = client.get("/api/conversations", params={"q": "IT PORTAL"}).json()
+        assert data["total"] == 1
+        assert data["items"][0]["conversation_id"] == "conv-a"
+
+    def test_matches_text_beyond_preview_and_ignores_null_messages(self):
+        with TestingSession() as db:
+            db.add_all([
+                _turn("long", "C1", "assistant", "x" * 150 + " Remote access", 20),
+                _turn("null", "C1", "assistant", None, 30),
+            ])
+            db.commit()
+        data = client.get("/api/conversations", params={"q": "remote access"}).json()
+        assert data["total"] == 1
+        assert data["items"][0]["conversation_id"] == "long"
+        assert data["items"][0]["last_message_preview"] == "x" * 120
+
+    @pytest.mark.parametrize("query", ["%", "_", "/", "100%", "setup_notes", "a/b", "' OR 1=1 --"])
+    def test_treats_sql_wildcards_and_escape_characters_literally(self, query):
+        with TestingSession() as db:
+            db.add(_turn("literal", "C1", "user", f"Contains {query} literally", 20))
+            db.commit()
+        data = client.get("/api/conversations", params={"q": query}).json()
+        assert data["total"] == 1
+        assert [item["conversation_id"] for item in data["items"]] == ["literal"]
+
+    @pytest.mark.parametrize("query", ["", " \n\t "])
+    def test_blank_query_is_the_same_as_no_filter(self, query):
+        params = {"channel_id": "C1", "limit": 1, "offset": 1}
+        assert client.get("/api/conversations", params={**params, "q": query}).json() == (
+            client.get("/api/conversations", params=params).json()
+        )
+
+    def test_no_match_returns_empty_page(self):
+        response = client.get("/api/conversations", params={"q": "missing text", "limit": 2, "offset": 1})
+        assert response.status_code == 200
+        assert response.json() == {"items": [], "total": 0, "limit": 2, "offset": 1}
+
+    def test_filters_before_counting_and_paginating_with_stable_activity_ties(self):
+        with TestingSession() as db:
+            db.add_all([
+                _turn("vpn-b", "C1", "user", "VPN issue", 20),
+                _turn("vpn-b", "C1", "assistant", "VPN instructions", 21),
+                _turn("vpn-a", "C1", "assistant", "VPN instructions", 21),
+                _turn("vpn-other-channel", "C2", "user", "VPN question", 30),
+                _turn("unrelated", "C1", "user", "Unrelated question", 40),
+            ])
+            db.commit()
+        pages = [client.get("/api/conversations", params={
+            "q": "vpn", "channel_id": "C1", "limit": 1, "offset": offset,
+        }).json() for offset in range(4)]
+        assert all(page["total"] == 3 for page in pages)
+        assert all(page["limit"] == 1 for page in pages)
+        assert [page["offset"] for page in pages] == [0, 1, 2, 3]
+        assert [page["items"][0]["conversation_id"] for page in pages[:3]] == [
+            "vpn-a", "vpn-b", "conv-a",
+        ]
+        assert pages[3]["items"] == []
+
+    def test_matching_and_summary_both_keep_channel_scope(self):
+        with TestingSession() as db:
+            db.add_all([
+                _turn("shared", "C1", "user", "VPN question", 20),
+                _turn("shared", "C1", "assistant", "Use the portal", 21),
+                _turn("shared", "C2", "assistant", "Payroll instructions", 30),
+            ])
+            db.commit()
+        assert client.get("/api/conversations", params={"q": "vpn", "channel_id": "C2"}).json()["total"] == 0
+        assert client.get("/api/conversations", params={"q": "payroll", "channel_id": "C1"}).json()["total"] == 0
+        summary = client.get("/api/conversations", params={"q": "vpn", "channel_id": "C1"}).json()["items"][0]
+        assert summary == {
+            "conversation_id": "shared", "channel_id": "C1", "message_count": 2,
+            "first_message_at": (BASE_TIME + timedelta(minutes=20)).isoformat(),
+            "last_message_at": (BASE_TIME + timedelta(minutes=21)).isoformat(),
+            "last_message_preview": "Use the portal",
+        }
+        unscoped = client.get("/api/conversations", params={"q": "vpn"}).json()["items"][0]
+        assert unscoped["conversation_id"] == "shared"
+        assert unscoped["message_count"] == 3
+        assert unscoped["last_message_preview"] == "Payroll instructions"
+
+
 class TestConversationDetail:
     def test_returns_turns_in_chronological_order(self):
         response = client.get("/api/conversations/conv-a")

@@ -307,6 +307,33 @@ submit **Search**. Results are paginated in groups of 20; **Previous** and
 of all saved documents. Typing does not send a request until the form is
 submitted. Selecting a result displays its full saved content.
 
+## Search saved conversations
+
+`GET /api/conversations` accepts an optional `q` parameter to find conversations
+containing a case-insensitive literal substring in any saved question or answer.
+Surrounding whitespace is ignored; an omitted or blank query returns the usual
+list. Characters such as `%`, `_` and `/` are literal text, not search wildcards.
+
+```sh
+curl -sS --get http://localhost:8000/api/conversations \
+  --data-urlencode 'q=VPN' \
+  --data-urlencode 'channel_id=C123' \
+  --data-urlencode 'limit=10' \
+  --data-urlencode 'offset=0'
+```
+
+Search and channel filters combine before counting and pagination. With a
+channel filter, only a matching turn in that channel can select a conversation.
+Each result still summarises all its turns in that channel, including the full
+message count, activity timestamps and latest-message preview. Without a channel
+filter, matching and summaries include all saved turns in each conversation.
+
+Results are ordered by latest activity, then conversation ID to keep pagination
+stable when timestamps tie. The response keeps the existing `items`, `total`,
+`limit` and `offset` fields; no matches returns an empty page with `total` set to
+zero. This searches saved database records without calling Slack, embeddings or
+the model. The dashboard does not yet expose this search filter.
+
 ## Next Steps
 
 - [Full Setup Guide](setup.md) - Complete deployment instructions
