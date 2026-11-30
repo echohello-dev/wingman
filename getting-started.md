@@ -87,6 +87,7 @@ docker compose down -v && docker compose up -d
 
 - [Local Development](docs/local-development.md) - Run bot locally with live streaming
 - [Full Setup Docs](docs/setup.md) - Complete deployment guide
+- [Kubernetes](docs/kubernetes.md) - Self-hosted deployment with Helm
 - [Slack Auth](docs/slack-auth.md) - Token reference
 
 ---

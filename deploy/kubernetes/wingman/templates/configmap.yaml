@@ -1,0 +1,21 @@
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: {{ include "wingman.fullname" . }}-config
+  labels:
+    {{- include "wingman.labels" . | nindent 4 }}
+data:
+  ENVIRONMENT: {{ .Values.config.environment | quote }}
+  LOG_LEVEL: {{ .Values.config.logLevel | quote }}
+  LOG_FORMAT: {{ .Values.config.logFormat | quote }}
+  LLM_MODEL: {{ .Values.config.llmModel | quote }}
+  LLM_TEMPERATURE: {{ .Values.config.llmTemperature | quote }}
+  LLM_MAX_TOKENS: {{ .Values.config.llmMaxTokens | quote }}
+  CHROMA_HOST: {{ include "wingman.chromaHost" . | quote }}
+  CHROMA_PORT: {{ include "wingman.chromaPort" . | quote }}
+  CHROMA_COLLECTION: {{ .Values.config.chromaCollection | quote }}
+  CHUNK_SIZE: {{ .Values.config.chunkSize | quote }}
+  CHUNK_OVERLAP: {{ .Values.config.chunkOverlap | quote }}
+  RETRIEVAL_TOP_K: {{ .Values.config.retrievalTopK | quote }}
+  PI_WAIT_TIMEOUT_SECONDS: {{ .Values.config.piWaitTimeoutSeconds | quote }}
+  PI_RUNTIME_URL: {{ include "wingman.runtimeUrl" . | quote }}

@@ -3,7 +3,12 @@ name = "wingman-utils"
 version = "0.1.0"
 description = "Wingman utilities and scripts"
 requires-python = ">=3.11"
-dependencies = ["httpx>=0.24.0", "python-dotenv>=1.2.0", "rich>=13.7.0"]
+dependencies = [
+    "httpx>=0.24.0",
+    "kubernetes-validate>=1.37.0",
+    "python-dotenv>=1.2.0",
+    "rich>=13.7.0",
+]
 
 [tool.uv]
 managed = true

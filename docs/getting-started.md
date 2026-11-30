@@ -71,6 +71,7 @@ docker compose down -v          # Stop and clean
 
 - Index documents: See API docs at http://localhost:8000/docs
 - Customize prompts: Edit `backend/app/rag.py`
+- [Kubernetes deployment](kubernetes.md) for a self-hosted cluster
 - [Full docs](../setup.md) and [Slack auth details](slack-auth.md)
 
 ---
