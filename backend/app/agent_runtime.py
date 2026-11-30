@@ -7,22 +7,35 @@ import httpx
 from app.config import settings
 
 
-def submit(payload: dict) -> dict:
+def _post(path: str, payload: dict) -> dict:
     with httpx.Client(
         base_url=settings.PI_RUNTIME_URL,
         headers={"Authorization": f"Bearer {settings.PI_RUNTIME_TOKEN}"},
         timeout=30,
     ) as client:
-        # An ambiguous network failure can be retried safely with the same ID.
+        # Both write routes deduplicate retries after an ambiguous network failure.
         for attempt in range(3):
             try:
-                response = client.post("/jobs", json=payload)
+                response = client.post(path, json=payload)
                 response.raise_for_status()
                 return response.json()
             except httpx.TransportError:
                 if attempt == 2:
                     raise
                 time.sleep(0.25 * (attempt + 1))
+
+
+def submit(payload: dict) -> dict:
+    return _post("/jobs", payload)
+
+
+def record_slack_feedback(channel: str, message_ts: str, user_id: str, reaction: str) -> None:
+    _post("/slack-feedback", {
+        "channel": channel,
+        "message_ts": message_ts,
+        "user_id": user_id,
+        "reaction": reaction,
+    })
 
 
 def generate(payload: dict) -> dict:

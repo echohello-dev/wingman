@@ -3,9 +3,11 @@ Slack Bot ingestion with Pi Durable answer and delivery jobs
 """
 import io
 import logging
+import re
 from typing import Any, Dict
 
 import httpx
+from app import agent_runtime
 from app.config import settings
 from app.database import Document, SessionLocal, SlackMessage
 from app.rag import rag_engine
@@ -15,6 +17,7 @@ from slack_sdk import WebClient
 
 
 logger = logging.getLogger(__name__)
+THUMB_REACTIONS = {"thumbsup": "+1", "+1": "+1", "thumbsdown": "-1", "-1": "-1"}
 
 
 class SlackBot:
@@ -89,11 +92,25 @@ class SlackBot:
                     text="I couldn't queue your question. Please try again.")
 
         @self.app.event("reaction_added")
-        def handle_reaction(event):
-            """Handle reactions to learn from user feedback"""
-            logger.info(f"Reaction added: {event}")
-            # Could use reactions like ✅ or ❌ to train the model
-            pass
+        def handle_reaction(event, context):
+            item = event.get("item")
+            if not isinstance(item, dict) or item.get("type") != "message":
+                return
+            channel, message_ts, user_id = item.get("channel"), item.get("ts"), event.get("user")
+            if not all(isinstance(value, str) and value.strip() for value in (channel, message_ts, user_id)):
+                return
+            if user_id == context.get("bot_user_id"):
+                return
+            reaction = event.get("reaction")
+            if not isinstance(reaction, str):
+                return
+            base_reaction = re.sub(r"::skin-tone-[2-6]$", "", reaction)
+            thumb = THUMB_REACTIONS.get(base_reaction)
+            if thumb is not None:
+                try:
+                    agent_runtime.record_slack_feedback(channel, message_ts, user_id, thumb)
+                except httpx.HTTPError:
+                    logger.exception("Failed to record Slack answer feedback")
         
         @self.app.event("file_shared")
         def handle_file_shared(event, say):
@@ -289,7 +306,6 @@ class SlackBot:
                 # Simple HTML stripping (basic implementation)
                 content = file_bytes.decode("utf-8", errors="ignore")
                 # Remove script and style tags
-                import re
                 content = re.sub(r'<script[^>]*>.*?</script>', '', content, flags=re.DOTALL | re.IGNORECASE)
                 content = re.sub(r'<style[^>]*>.*?</style>', '', content, flags=re.DOTALL | re.IGNORECASE)
                 # Remove all HTML tags

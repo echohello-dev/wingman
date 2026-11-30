@@ -53,7 +53,7 @@ const server = createServer(async (request, response) => {
   try {
     if (request.method === 'GET' && request.url === '/health') return send(200, { status: 'healthy' });
     if (request.headers.authorization !== `Bearer ${token}`) return send(401, { error: 'Unauthorized' });
-    if (request.method === 'POST' && request.url === '/jobs') {
+    if (request.method === 'POST' && ['/jobs', '/slack-feedback'].includes(request.url)) {
       let raw = '';
       for await (const chunk of request) {
         raw += chunk;
@@ -61,6 +61,13 @@ const server = createServer(async (request, response) => {
       }
       let body;
       try { body = JSON.parse(raw); } catch { return send(400, { error: 'Invalid JSON' }); }
+      if (request.url === '/slack-feedback') {
+        if (!body || !['channel', 'message_ts', 'user_id'].every(key =>
+          typeof body[key] === 'string' && body[key].trim()) || !['+1', '-1'].includes(body.reaction)) {
+          return send(400, { error: 'Invalid Slack feedback' });
+        }
+        return send(200, { recorded: jobs.recordSlackFeedback(body) });
+      }
       if (!body || !['request_id','conversation_id','question','context'].every(key => typeof body[key] === 'string') ||
           !body.request_id || !body.conversation_id || !body.question || !Array.isArray(body.sources) ||
           (body.operator_answer != null && typeof body.operator_answer !== 'string') ||
@@ -76,7 +83,7 @@ const server = createServer(async (request, response) => {
     if (request.method === 'GET' && match) {
       const job = jobs.get(match[1]);
       return job ? send(200, { id: job.id, status: job.status, result: job.result, error: job.error,
-        deliveries: job.deliveries }) : send(404, { error: 'Unknown job' });
+        deliveries: job.deliveries, feedback: jobs.feedback(job.id) }) : send(404, { error: 'Unknown job' });
     }
     send(404, { error: 'Not found' });
   } catch (error) {
