@@ -440,12 +440,28 @@ async def list_conversations(
     limit: int = Query(50, ge=1, le=200),
     offset: int = Query(0, ge=0),
     channel_id: str = None,
+    q: str | None = Query(
+        None,
+        description=(
+            "Case-insensitive literal substring in any saved turn. "
+            "Surrounding whitespace is ignored; summaries include all scoped turns."
+        ),
+    ),
     db: Session = Depends(get_db),
 ):
     """List one summary per conversation, most recently active first."""
     base = db.query(ConversationHistory)
     if channel_id:
         base = base.filter(ConversationHistory.channel_id == channel_id)
+
+    search = q.strip() if q else ""
+    if search:
+        # Select matching conversations within the requested channel, while
+        # retaining every scoped turn for counts, activity and latest previews.
+        matching_conversations = base.with_entities(
+            ConversationHistory.conversation_id
+        ).filter(ConversationHistory.message.icontains(search, autoescape=True))
+        base = base.filter(ConversationHistory.conversation_id.in_(matching_conversations))
 
     total = base.with_entities(
         func.count(func.distinct(ConversationHistory.conversation_id))
@@ -460,7 +476,10 @@ async def list_conversations(
             func.max(ConversationHistory.created_at),
         )
         .group_by(ConversationHistory.conversation_id)
-        .order_by(func.max(ConversationHistory.created_at).desc())
+        .order_by(
+            func.max(ConversationHistory.created_at).desc(),
+            ConversationHistory.conversation_id.asc(),
+        )
         .offset(offset)
         .limit(limit)
         .all()
