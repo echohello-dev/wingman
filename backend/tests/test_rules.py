@@ -98,6 +98,19 @@ class TestConfigLoading:
             {"id": "bad", "keywords": ["[unclosed"], "response": "x", "match_type": "regex"},
         ]) == []
 
+    def test_parse_reads_include_context_flag(self):
+        rules = parse_rules([
+            {"id": "a", "keywords": ["vpn"], "response": "portal"},
+            {"id": "b", "keywords": ["vpn"], "response": "portal", "include_context": True},
+        ])
+        assert rules[0].include_context is False
+        assert rules[1].include_context is True
+
+    def test_parse_skips_non_boolean_include_context(self):
+        assert parse_rules([
+            {"id": "a", "keywords": ["vpn"], "response": "portal", "include_context": "yes"},
+        ]) == []
+
     def test_parse_rejects_non_list(self):
         assert parse_rules({"id": "a"}) == []
         assert parse_rules(None) == []
@@ -209,3 +222,95 @@ class TestSlackShortCircuit:
         assert "operator_answer" not in payload
         assert "Doc" in payload["context"]
         assert payload["slack"] == {"channel": "C1", "thread_ts": "1.2"}
+
+
+class TestRuleWithContext:
+    """A rule can keep its approved wording while using retrieved source data."""
+
+    def _install_engine(self, monkeypatch, eng):
+        monkeypatch.setattr(rag_module.rules, "rule_engine", eng)
+
+    def test_matched_rule_retrieves_and_summarises_the_pinned_answer(self, monkeypatch):
+        self._install_engine(monkeypatch, engine(rule(
+            "vpn", ["reset vpn"], response="Use the portal.", include_context=True,
+        )))
+        monkeypatch.setattr(
+            rag_module.vector_store, "similarity_search",
+            lambda _, **kwargs: [{"content": "Doc", "metadata": {"source": "docs", "title": "Runbook"}}],
+        )
+        captured = {}
+        def fake_generate(payload):
+            captured["payload"] = payload
+            return {"answer": "Portal steps, plus Doc.", "sources": payload["sources"], "confidence": "high"}
+        monkeypatch.setattr(rag_module.agent_runtime, "generate", fake_generate)
+
+        result = rag_module.rag_engine.generate_response("How do I reset VPN access?")
+
+        payload = captured["payload"]
+        assert payload["operator_answer"] == "Use the portal."
+        assert payload["operator_summarise"] is True
+        assert "Doc" in payload["context"]
+        assert payload["sources"] == [
+            {"source": "operator_rule", "rule_id": "vpn"},
+            {"source": "docs", "title": "Runbook"},
+        ]
+        assert result["answer"] == "Portal steps, plus Doc."
+
+    def test_retrieval_uses_the_channel_scope(self, monkeypatch):
+        self._install_engine(monkeypatch, engine(rule(
+            "vpn", ["reset vpn"], response="Use the portal.", include_context=True,
+        )))
+        options = {}
+        def fake_search(question, **kwargs):
+            options.update(kwargs)
+            return []
+        monkeypatch.setattr(rag_module.vector_store, "similarity_search", fake_search)
+        monkeypatch.setattr(rag_module.agent_runtime, "generate", lambda payload: {"answer": "x"})
+
+        rag_module.rag_engine.generate_response("How do I reset VPN access?", channel_id="C1")
+
+        assert options == {"channel_id": "C1"}
+
+    def test_rule_without_context_keeps_the_pinned_answer(self, monkeypatch):
+        self._install_engine(monkeypatch, engine(rule(
+            "vpn", ["reset vpn"], response="Use the portal.",
+        )))
+        search = Mock(side_effect=AssertionError("retrieval must not run"))
+        generate = Mock(side_effect=AssertionError("generation must not run"))
+        monkeypatch.setattr(rag_module.vector_store, "similarity_search", search)
+        monkeypatch.setattr(rag_module.agent_runtime, "generate", generate)
+
+        result = rag_module.rag_engine.generate_response("How do I reset VPN access?")
+
+        assert result["answer"] == "Use the portal."
+        assert result["sources"] == [{"source": "operator_rule", "rule_id": "vpn"}]
+
+    def test_slack_rule_with_context_submits_context_and_pinned_answer(self, monkeypatch):
+        self._install_engine(monkeypatch, engine(rule(
+            "vpn", ["reset vpn"], response="Use the portal.", include_context=True,
+        )))
+        monkeypatch.setattr(
+            rag_module.vector_store, "similarity_search",
+            lambda _, **kwargs: [{"content": "Doc", "metadata": {"source": "slack", "channel_id": "C1"}}],
+        )
+        submitted = {}
+        def fake_submit(payload):
+            submitted["payload"] = payload
+            return {"id": "job-3", "status": "pending"}
+        monkeypatch.setattr(rag_module.agent_runtime, "submit", fake_submit)
+
+        result = rag_module.rag_engine.submit_slack(
+            "How do I reset VPN access?", "C1", "team:thread:C1:1.2", "event-3", "1.2"
+        )
+
+        assert result == {"id": "job-3", "status": "pending"}
+        payload = submitted["payload"]
+        assert payload["operator_answer"] == "Use the portal."
+        assert payload["operator_summarise"] is True
+        assert "Doc" in payload["context"]
+        assert payload["sources"] == [
+            {"source": "operator_rule", "rule_id": "vpn"},
+            {"source": "slack", "channel_id": "C1"},
+        ]
+        assert payload["slack"] == {"channel": "C1", "thread_ts": "1.2"}
+        assert payload["request_id"] == "event-3"

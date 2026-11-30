@@ -5,6 +5,9 @@ Operators can pin an exact answer to a question pattern so Wingman replies
 with approved wording instead of a generated answer. Rules are checked
 before retrieval and generation. An empty or invalid config is a no-op,
 and a bad rule is logged and skipped rather than breaking startup.
+
+A rule can set `include_context` to keep its approved wording while still
+using fetched source data, which the runtime summarises with that wording.
 """
 import json
 import logging
@@ -28,6 +31,7 @@ class OperatorRule:
     match_type: str = "contains"
     priority: int = 0
     enabled: bool = True
+    include_context: bool = False
 
 
 @dataclass(frozen=True)
@@ -50,6 +54,7 @@ def _parse_rule(raw: Any) -> Optional[OperatorRule]:
     match_type = raw.get("match_type", "contains")
     priority = raw.get("priority", 0)
     enabled = raw.get("enabled", True)
+    include_context = raw.get("include_context", False)
 
     if not isinstance(rule_id, str) or not rule_id.strip():
         logger.warning("Skipping operator rule with a missing id: %r", raw)
@@ -75,6 +80,11 @@ def _parse_rule(raw: Any) -> Optional[OperatorRule]:
     if not isinstance(enabled, bool):
         logger.warning("Skipping operator rule %s with a non-boolean enabled flag", rule_id)
         return None
+    if not isinstance(include_context, bool):
+        logger.warning(
+            "Skipping operator rule %s with a non-boolean include_context flag", rule_id
+        )
+        return None
     if match_type == "regex":
         for keyword in keywords:
             try:
@@ -90,6 +100,7 @@ def _parse_rule(raw: Any) -> Optional[OperatorRule]:
         match_type=match_type,
         priority=priority,
         enabled=enabled,
+        include_context=include_context,
     )
 
 

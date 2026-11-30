@@ -5,6 +5,10 @@ fires, Wingman returns the canned response straight away, without retrieval
 or a generated answer. Use them when the generic answer is wrong or stale
 and the correct wording is known.
 
+A rule can opt into retrieval with `include_context`, which keeps the approved
+wording but summarises it with live source data instead of returning the
+canned text on its own.
+
 Rules are checked on the `/api/ask` path through `RAGEngine.generate_response`
 and on the Slack submit path through `RAGEngine.submit_slack` in
 [backend/app/rag.py](../backend/app/rag.py). Slack's pinned answers use the Pi
@@ -34,6 +38,7 @@ OPERATOR_RULES_FILE=/path/to/operator-rules.json
 | `match_type` | no | `contains` (default), `exact` or `regex` |
 | `priority` | no | Higher wins first; config order breaks ties. Default 0 |
 | `enabled` | no | Set `false` to park a rule without deleting it. Default true |
+| `include_context` | no | Set `true` to summarise the approved answer with retrieved context. Default false |
 
 Matching is case-insensitive. `contains` checks whether the pattern appears
 anywhere in the question, `exact` needs the whole question to equal the
@@ -62,9 +67,50 @@ against the question.
 ## Failure behaviour
 
 A rule with a missing id, no usable keywords, an empty response, an unknown
-match type, a non-integer priority or a bad regex is logged and skipped.
-Invalid JSON, a missing file or a non-list config loads as no rules. Bad
-config never stops the backend from starting.
+match type, a non-integer priority, a non-boolean `include_context` or a bad
+regex is logged and skipped. Invalid JSON, a missing file or a non-list config
+loads as no rules. Bad config never stops the backend from starting.
+
+## Combine a rule with retrieved context
+
+A rule whose answer depends on current facts should set `include_context`.
+The rule keeps its approved wording, but the answer is no longer returned
+verbatim. Wingman retrieves chunks for the question, sends the approved answer
+alongside the retrieved context, and the Pi runtime summarises the two
+together.
+
+```json
+[
+  {
+    "id": "vpn-reset",
+    "keywords": ["reset vpn"],
+    "response": "Use the IT portal to reset VPN access.",
+    "include_context": true
+  }
+]
+```
+
+With `include_context` false or absent, behaviour is unchanged: the rule
+matches, the approved answer is returned on its own, and no retrieval or model
+call happens. With it true:
+
+- the backend retrieves chunks with the usual channel scope, so a rule only
+  draws on sources the question's channel can see
+- the approved answer travels to the runtime as guidance rather than as the
+  finished reply, and the runtime is told to keep its wording and add only the
+  relevant details from the retrieved context
+- the response sources list the rule first, followed by the retrieved sources
+- the Slack submit path behaves the same way as the API path, so a pinned
+  answer with context still flows through the Pi outbox for durable delivery
+
+A rule with `include_context` set to anything other than a boolean is skipped
+at load time, so a typo leaves the rule out rather than silently changing how
+it answers.
+
+Retrieval and generation can still fail for a rule that asks for context. The
+rule's approved answer is the fallback content, not a guaranteed output, so
+pin a rule with `include_context` only when its wording holds up alongside
+live source data.
 
 ## Preview the winning rule
 
@@ -118,6 +164,8 @@ does not evaluate source permissions or whether the answer is still correct.
 
 ## Current limits
 
-Combining a rule with fetched source data before summarising remains open
-under the parent issue. Preview inspects the current deterministic winner;
-it does not list shadowed rules or change matching policy.
+Preview does not show the `include_context` flag, and it inspects the current
+deterministic winner only. It does not list shadowed rules or change matching
+policy. A rule that asks for context has no per-rule retrieval tuning or
+source selection: it uses the same top-k, distance cutoff and channel scope
+as any other question.
