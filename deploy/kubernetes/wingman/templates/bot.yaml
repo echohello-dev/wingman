@@ -1,0 +1,40 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: {{ include "wingman.fullname" . }}-bot
+  labels:
+    {{- include "wingman.labels" . | nindent 4 }}
+    app.kubernetes.io/component: bot
+spec:
+  replicas: {{ .Values.bot.replicaCount }}
+  selector:
+    matchLabels:
+      {{- include "wingman.selectorLabels" . | nindent 6 }}
+      app.kubernetes.io/component: bot
+  template:
+    metadata:
+      labels:
+        {{- include "wingman.selectorLabels" . | nindent 8 }}
+        app.kubernetes.io/component: bot
+    spec:
+      {{- with .Values.imagePullSecrets }}
+      imagePullSecrets:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      serviceAccountName: {{ include "wingman.serviceAccountName" . }}
+      {{- if or .Values.postgres.enabled .Values.chroma.enabled }}
+      initContainers:
+        {{- include "wingman.dependencyWait" . | nindent 8 }}
+      {{- end }}
+      containers:
+        - name: bot
+          image: {{ include "wingman.image" (dict "context" . "service" "backend") }}
+          imagePullPolicy: {{ .Values.image.pullPolicy }}
+          command: ["python", "run_bot.py"]
+          envFrom:
+            - secretRef:
+                name: {{ include "wingman.fullname" . }}-secrets
+            - configMapRef:
+                name: {{ include "wingman.fullname" . }}-config
+          resources:
+            {{- toYaml .Values.bot.resources | nindent 12 }}

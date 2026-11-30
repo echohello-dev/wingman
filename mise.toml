@@ -51,7 +51,7 @@ run = "docker compose ps"
 [tasks.test-backend]
 description = "Run backend tests"
 dir = "backend"
-run = "uv run pytest tests/test_file_extraction_units.py tests/test_logging_config.py tests/test_logging.py tests/test_agent_runtime.py tests/test_rules.py tests/test_conversations.py tests/test_documents.py tests/test_retrieval.py tests/test_thread_indexing.py tests/test_retrieval_preview.py tests/test_document_indexing.py tests/test_document_deletion.py tests/test_rule_preview.py -v"
+run = "uv run pytest tests/test_file_extraction_units.py tests/test_logging_config.py tests/test_logging.py tests/test_agent_runtime.py tests/test_rules.py tests/test_conversations.py tests/test_documents.py tests/test_retrieval.py tests/test_thread_indexing.py tests/test_retrieval_preview.py tests/test_document_indexing.py tests/test_document_deletion.py tests/test_rule_preview.py tests/test_database_driver.py -v"
 
 [tasks.migrate]
 description = "Run database migrations (upgrade to latest)"
@@ -85,7 +85,7 @@ run = "bun run test"
 
 [tasks.test]
 description = "Run all tests"
-depends = ["test-backend", "test-runtime"]
+depends = ["test-backend", "test-runtime", "validate-kubernetes"]
 
 [tasks.shell-backend]
 description = "Open shell in backend container"
@@ -112,9 +112,14 @@ description = "Install frontend dependencies locally"
 dir = "frontend"
 run = "bun install"
 
+[tasks.install-scripts]
+description = "Install script dependencies locally"
+dir = "scripts"
+run = "uv sync"
+
 [tasks.install]
 description = "Install all dependencies locally"
-depends = ["install-backend", "install-frontend", "install-runtime"]
+depends = ["install-backend", "install-frontend", "install-runtime", "install-scripts"]
 
 [tasks.dev-backend]
 description = "Run backend in development mode"
@@ -247,3 +252,8 @@ run = "node --test"
 description = "Run paid MiMo smoke test using the API key from local Pi (no Slack messages)"
 dir = "runtime"
 run = "python3 scripts/test-live-mimo.py"
+
+[tasks.validate-kubernetes]
+description = "Lint and validate the Kubernetes Helm chart"
+dir = "scripts"
+run = "uv run python validate_kubernetes_chart.py"

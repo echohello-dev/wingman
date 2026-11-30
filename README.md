@@ -39,6 +39,7 @@ Wingman posts the final answer in Slack after processing the request.
 | [Setup Guide](docs/setup.md) | Full deployment |
 | [Slack Auth](docs/slack-auth.md) | Token reference |
 | [Pi Runtime](docs/pi-runtime.md) | Persistence, recovery, and local development |
+| [Kubernetes](docs/kubernetes.md) | Self-hosted deployment with Helm |
 
 ## Architecture
 

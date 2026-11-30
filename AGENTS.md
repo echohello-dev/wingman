@@ -11,6 +11,8 @@ Slack support assistant with RAG capabilities. Four services in `compose.yaml`:
 
 **Key**: `backend` and `bot` share `/backend` codebase with different entrypoints.
 
+**Kubernetes**: Helm chart at `deploy/kubernetes/wingman` — see `docs/kubernetes.md`.
+
 ## Commands
 
 Use `mise run` (not `make`):
@@ -28,6 +30,9 @@ mise run migrate        # Apply all pending migrations
 mise run migrate-down   # Rollback last migration
 mise run migrate-history # Show migration history
 mise run migrate-current # Show current version
+
+# Kubernetes
+mise run validate-kubernetes  # Lint and check the Helm chart
 ```
 
 ## Backend (`/backend`)

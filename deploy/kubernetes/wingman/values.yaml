@@ -1,0 +1,173 @@
+# Default values for the Wingman chart.
+# Every value can be overridden with `--set key=value` or a values file.
+
+nameOverride: ""
+fullnameOverride: ""
+
+image:
+  registry: ghcr.io
+  repository: echohello-dev/wingman
+  # Tag applied to the backend, frontend and runtime images.
+  tag: "1.1.0"
+  pullPolicy: IfNotPresent
+
+imagePullSecrets: []
+
+serviceAccount:
+  create: true
+  name: ""
+  annotations: {}
+
+# Pi Durable runtime. Owns the persisted agent sessions and the Slack replies.
+runtime:
+  replicaCount: 1
+  service:
+    port: 8002
+  persistence:
+    enabled: true
+    size: 5Gi
+    storageClass: ""
+    accessMode: ReadWriteOnce
+  resources:
+    requests:
+      cpu: 100m
+      memory: 256Mi
+    limits:
+      cpu: "1"
+      memory: 1Gi
+
+# FastAPI backend. Serves the REST API and the dashboard.
+backend:
+  replicaCount: 1
+  service:
+    port: 8000
+  resources:
+    requests:
+      cpu: 100m
+      memory: 256Mi
+    limits:
+      cpu: "1"
+      memory: 1Gi
+
+# Slack bot. Runs in Socket Mode, so it needs no Service.
+bot:
+  replicaCount: 1
+  resources:
+    requests:
+      cpu: 100m
+      memory: 256Mi
+    limits:
+      cpu: "1"
+      memory: 1Gi
+
+# Next.js dashboard.
+frontend:
+  replicaCount: 1
+  service:
+    port: 3000
+  # The dashboard calls the API from the browser, so this has to be an origin
+  # the browser can reach. It is compiled into the image at build time, see
+  # docs/kubernetes.md before using the prebuilt image.
+  publicApiUrl: "http://localhost:8000"
+  resources:
+    requests:
+      cpu: 100m
+      memory: 256Mi
+    limits:
+      cpu: "1"
+      memory: 1Gi
+
+# In-cluster PostgreSQL. Turn it off to point at a managed database.
+postgres:
+  enabled: true
+  image: postgres:16-alpine
+  user: wingman
+  database: wingman
+  service:
+    port: 5432
+  persistence:
+    enabled: true
+    size: 10Gi
+    storageClass: ""
+    accessMode: ReadWriteOnce
+  resources:
+    requests:
+      cpu: 100m
+      memory: 256Mi
+    limits:
+      cpu: "1"
+      memory: 1Gi
+
+# In-cluster Chroma vector store. Turn it off to point at a managed instance.
+chroma:
+  enabled: true
+  image: ghcr.io/chroma-core/chroma:latest
+  service:
+    port: 8000
+  persistence:
+    enabled: true
+    size: 10Gi
+    storageClass: ""
+    accessMode: ReadWriteOnce
+  resources:
+    requests:
+      cpu: 100m
+      memory: 256Mi
+    limits:
+      cpu: "1"
+      memory: 1Gi
+
+# Wait for PostgreSQL and Chroma before the backend and the bot start.
+dependencyWait:
+  image: alpine:3.21
+  timeoutSeconds: 300
+
+ingress:
+  enabled: false
+  className: ""
+  annotations: {}
+  hosts:
+    - host: wingman.local
+      paths:
+        - path: /api
+          pathType: Prefix
+          service: backend
+        - path: /health
+          pathType: Prefix
+          service: backend
+        - path: /
+          pathType: Prefix
+          service: frontend
+  tls: []
+
+# Secrets rendered into a Kubernetes Secret. Supply real values at install time.
+secrets:
+  slackBotToken: ""
+  slackAppToken: ""
+  slackSigningSecret: ""
+  openRouterApiKey: ""
+  openAIApiKey: ""
+  # Shared by the backend and the runtime so both can authenticate each other.
+  piRuntimeToken: ""
+  # Required when postgres.enabled is false.
+  databaseUrl: ""
+  # Required when postgres.enabled is true. Keep it URL safe, it is embedded in
+  # the connection URL.
+  postgresPassword: ""
+
+# Non-secret settings rendered into a ConfigMap.
+config:
+  environment: production
+  logLevel: INFO
+  logFormat: json
+  llmModel: openai/gpt-4.1
+  llmTemperature: "0.7"
+  llmMaxTokens: "2000"
+  chromaCollection: slack_messages
+  chunkSize: "1000"
+  chunkOverlap: "200"
+  retrievalTopK: "5"
+  piWaitTimeoutSeconds: "180"
+  # Required when chroma.enabled is false.
+  chromaHost: ""
+  chromaPort: "8000"
