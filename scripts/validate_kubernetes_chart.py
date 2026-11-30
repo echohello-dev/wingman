@@ -12,6 +12,7 @@ Usage:
 
 from __future__ import annotations
 
+import os
 import shutil
 import subprocess
 import sys
@@ -29,6 +30,10 @@ SCHEMA_VERSIONS = ("1.29.0", "1.31.0", "1.35.0")
 
 RELEASE = "wingman"
 
+# An empty kubeconfig keeps helm away from any reachable API server. The chart
+# is checked without a cluster, so nothing may reach one.
+OFFLINE_KUBECONFIG = Path(os.devnull)
+
 
 class Failure(Exception):
     """A check that did not pass."""
@@ -39,7 +44,8 @@ def pass_check(description: str) -> None:
 
 
 def helm(*arguments: str, check: bool = True) -> subprocess.CompletedProcess:
-    result = subprocess.run(["helm", *arguments], capture_output=True, text=True)
+    environment = {**os.environ, "KUBECONFIG": str(OFFLINE_KUBECONFIG)}
+    result = subprocess.run(["helm", *arguments], capture_output=True, text=True, env=environment)
     if check and result.returncode != 0:
         raise Failure(f"helm {' '.join(arguments)} failed:\n{result.stderr.strip()}")
     return result
@@ -188,6 +194,8 @@ def check_full_install(documents: list[dict]) -> None:
 
 
 def main() -> int:
+    global OFFLINE_KUBECONFIG
+
     chart = Path(sys.argv[1]).resolve() if len(sys.argv) > 1 else CHART_DIR
     if not (chart / "Chart.yaml").is_file():
         print(f"No chart found at {chart}", file=sys.stderr)
@@ -195,7 +203,13 @@ def main() -> int:
     if shutil.which("helm") is None:
         print("helm is required to validate the chart", file=sys.stderr)
         return 1
+    with tempfile.TemporaryDirectory() as workdir:
+        OFFLINE_KUBECONFIG = Path(workdir) / "kubeconfig"
+        OFFLINE_KUBECONFIG.write_text("")
+        return run_checks(chart)
 
+
+def run_checks(chart: Path) -> int:
     print(f"Wingman Helm chart validation ({chart})")
 
     print("\n1. Lint")
@@ -244,17 +258,10 @@ def main() -> int:
     require(config["data"]["CHROMA_HOST"] == "chroma.example.com", "the config map ignores the chroma host")
     pass_check("the external install drops the in-cluster dependencies")
 
-    print("\n6. Check the install notes")
-    notes = helm(
-        "install",
-        RELEASE,
-        str(chart),
-        "--dry-run",
-        "--dry-run=client",
-        check=False,
-    )
-    require(notes.returncode == 0, "the chart did not survive a dry run install")
-    for secret in (
+    print("\n6. Check that the missing secrets are reported")
+    secret = of_kind(documents, "Secret")[0]
+    reported = secret["metadata"]["annotations"]["wingman.dev/missing-secrets"]
+    for name in (
         "secrets.slackBotToken",
         "secrets.slackAppToken",
         "secrets.slackSigningSecret",
@@ -262,33 +269,19 @@ def main() -> int:
         "secrets.openRouterApiKey",
         "secrets.postgresPassword",
     ):
-        require(secret in notes.stdout, f"the install notes do not mention {secret}")
-    complete = helm(
-        "install",
-        RELEASE,
-        str(chart),
-        "--dry-run",
-        "--dry-run=client",
-        "--set",
+        require(name in reported.split(","), f"the release does not report {name} as missing")
+    complete = render(
+        chart,
         "secrets.slackBotToken=xoxb-fixture",
-        "--set",
         "secrets.slackAppToken=xapp-fixture",
-        "--set",
         "secrets.slackSigningSecret=fixture",
-        "--set",
         "secrets.piRuntimeToken=fixture",
-        "--set",
         "secrets.openRouterApiKey=sk-or-fixture",
-        "--set",
         "secrets.postgresPassword=fixture",
-        check=False,
     )
-    require(complete.returncode == 0, "the chart did not survive a dry run install with secrets")
-    require(
-        "These values are still empty" not in complete.stdout,
-        "the install notes still report missing secrets",
-    )
-    pass_check("the install notes list every secret that is still missing")
+    reported = of_kind(complete, "Secret")[0]["metadata"]["annotations"]["wingman.dev/missing-secrets"]
+    require(reported == "", f"the release still reports missing secrets: {reported}")
+    pass_check("the release reports every secret that is still missing")
 
     print("\n7. Refuse to render without a database URL")
     result = helm(

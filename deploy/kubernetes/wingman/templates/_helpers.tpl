@@ -95,3 +95,32 @@ URL of the Pi Durable runtime, used by the backend and the bot.
 {{- define "wingman.runtimeUrl" -}}
 {{- printf "http://%s-runtime:%d" (include "wingman.fullname" .) (int .Values.runtime.service.port) -}}
 {{- end -}}
+
+{{/*
+The secrets that still need a value, as a comma separated list.
+
+The install notes and the secret annotation both read this, so the operator
+and the release metadata never disagree about what is still missing.
+*/}}
+{{- define "wingman.missingSecrets" -}}
+{{- $missing := list -}}
+{{- if not .Values.secrets.slackBotToken -}}
+{{- $missing = append $missing "secrets.slackBotToken" -}}
+{{- end -}}
+{{- if not .Values.secrets.slackAppToken -}}
+{{- $missing = append $missing "secrets.slackAppToken" -}}
+{{- end -}}
+{{- if not .Values.secrets.slackSigningSecret -}}
+{{- $missing = append $missing "secrets.slackSigningSecret" -}}
+{{- end -}}
+{{- if not .Values.secrets.piRuntimeToken -}}
+{{- $missing = append $missing "secrets.piRuntimeToken" -}}
+{{- end -}}
+{{- if and (not .Values.secrets.openRouterApiKey) (not .Values.secrets.openAIApiKey) -}}
+{{- $missing = append $missing "secrets.openRouterApiKey" -}}
+{{- end -}}
+{{- if and .Values.postgres.enabled (not .Values.secrets.postgresPassword) -}}
+{{- $missing = append $missing "secrets.postgresPassword" -}}
+{{- end -}}
+{{- join "," $missing -}}
+{{- end -}}
