@@ -69,6 +69,11 @@ Pi history replaces the old conversation timeout/window behaviour for new turns.
 Old PostgreSQL history remains readable but is not imported automatically. Slack
 uses final messages; the earlier temporary progress streams are no longer used.
 
+A job payload may carry an `operator_answer` with the rule's approved wording.
+On its own the runtime returns that text without a model call. With
+`operator_summarise` set, the runtime sends the approved wording to the model
+alongside the retrieved context and returns the model's summary instead.
+
 ## Live MiMo smoke test with Pi's credential
 
 After `mise run install-backend`, if Pi stores a `mimo` API-key credential in

@@ -18,6 +18,7 @@ export class Jobs {
       const old = previous.payload;
       if (old.question !== payload.question || old.conversation_id !== payload.conversation_id ||
           (old.operator_answer ?? null) !== (payload.operator_answer ?? null) ||
+          (old.operator_summarise ?? false) !== (payload.operator_summarise ?? false) ||
           JSON.stringify(old.slack) !== JSON.stringify(payload.slack)) {
         throw Object.assign(new Error('Request ID reused for different input'), { statusCode: 409 });
       }
@@ -63,8 +64,12 @@ export async function processJob(jobs, job, answer, deliver) {
     try {
       // A pinned operator answer needs no model call. It still flows
       // through generated/delivered so Slack delivery retries persist.
-      job.result = typeof job.payload.operator_answer === 'string' && job.payload.operator_answer
-        ? { answer: job.payload.operator_answer, sources: job.payload.sources ?? [], confidence: 'high' }
+      // A rule that asks for context keeps its approved wording but lets
+      // the model summarise it with the retrieved source data.
+      const pinned = typeof job.payload.operator_answer === 'string' && job.payload.operator_answer
+        ? job.payload.operator_answer : null;
+      job.result = pinned && !job.payload.operator_summarise
+        ? { answer: pinned, sources: job.payload.sources ?? [], confidence: 'high' }
         : await answer(job.payload);
       jobs.generated(job.id, job.result, Boolean(job.payload.slack));
     } catch (error) {

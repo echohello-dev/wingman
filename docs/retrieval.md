@@ -36,7 +36,9 @@ metric requires recalibration.
 The shared vector store returns each chunk's distance alongside its content and
 metadata. Filtering applies to both API questions and Slack job payloads. Raw
 distances are internal retrieval diagnostics; the public answer and source
-schemas remain unchanged. Operator rules still bypass retrieval.
+schemas remain unchanged. Operator rules bypass retrieval unless a rule sets
+`include_context`, in which case the rule's question is retrieved and
+summarised with the approved answer.
 
 If every chunk is excluded, generation receives empty retrieved context. Pi
 conversation history can still contribute to an answer. This setting does not

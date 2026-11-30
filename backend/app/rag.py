@@ -91,22 +91,51 @@ class RAGEngine:
         except Exception as e:
             logger.error(f"Error storing conversation turn: {e}")
     
-    def _agent_payload(self, question: str, channel_id=None, conversation_id=None,
-                       request_id=None, slack=None):
+    def _retrieved(self, question: str, channel_id=None):
+        """Return the retrieved context text and source metadata for a question."""
         search_options = {"channel_id": channel_id} if channel_id else {}
         results = vector_store.similarity_search(question, **search_options)
         if channel_id:
             results = [r for r in results if r.get("metadata", {}).get("channel_id") == channel_id]
+        context = "\n\n".join(
+            f"From {r['metadata'].get('source', 'unknown')}:\n{r['content']}"
+            for r in results
+        )
+        return context, [r["metadata"] for r in results]
+
+    def _agent_payload(self, question: str, channel_id=None, conversation_id=None,
+                       request_id=None, slack=None):
+        context, sources = self._retrieved(question, channel_id)
         identifier = request_id or agent_runtime.request_id()
         payload = {
             "request_id": identifier,
             "conversation_id": conversation_id or f"request:{identifier}",
             "question": question,
-            "context": "\n\n".join(
-                f"From {r['metadata'].get('source', 'unknown')}:\n{r['content']}"
-                for r in results
-            ),
-            "sources": [r["metadata"] for r in results],
+            "context": context,
+            "sources": sources,
+        }
+        if slack:
+            payload["slack"] = slack
+        return payload
+
+    def _rule_payload(self, question: str, matched, channel_id=None,
+                      conversation_id=None, request_id=None, slack=None):
+        """Build a payload that combines a rule's answer with retrieved context.
+
+        The pinned answer travels as approved guidance and the runtime
+        summarises it with the retrieved source data instead of returning
+        the pinned text on its own.
+        """
+        context, sources = self._retrieved(question, channel_id)
+        identifier = request_id or agent_runtime.request_id()
+        payload = {
+            "request_id": identifier,
+            "conversation_id": conversation_id or f"request:{identifier}",
+            "question": question,
+            "context": context,
+            "sources": [{"source": "operator_rule", "rule_id": matched.rule.id}, *sources],
+            "operator_answer": matched.rule.response,
+            "operator_summarise": True,
         }
         if slack:
             payload["slack"] = slack
@@ -124,12 +153,23 @@ class RAGEngine:
         """Retrieve context, then wait for a persisted Pi Durable answer.
 
         Operator rules run first, so a pinned answer returns without
-        retrieval or a Pi job. Legacy PostgreSQL history remains available
-        for audit; Pi owns new turns. API callers should supply a request
-        ID to retry an interrupted wait safely.
+        retrieval or a Pi job. A rule that asks for context keeps its
+        approved wording but retrieves chunks and summarises them with it.
+        Legacy PostgreSQL history remains available for audit; Pi owns new
+        turns. API callers should supply a request ID to retry an
+        interrupted wait safely.
         """
         matched = self.match_operator_rule(question)
         if matched is not None:
+            if matched.rule.include_context:
+                logger.info(
+                    "Operator rule %s answered a question with retrieved context",
+                    matched.rule.id,
+                )
+                return agent_runtime.generate(self._rule_payload(
+                    question, matched, channel_id, conversation_id,
+                    request_id or (f"slack:{channel_id}:{message_ts}" if message_ts else None),
+                ))
             logger.info("Operator rule %s answered a question", matched.rule.id)
             return {
                 "answer": matched.rule.response,
@@ -146,10 +186,21 @@ class RAGEngine:
 
         Operator rules run first, as in generate_response. A pinned answer
         skips retrieval and model generation, but still goes through the
-        Pi job outbox so Slack delivery stays durable and idempotent.
+        Pi job outbox so Slack delivery stays durable and idempotent. A
+        rule that asks for context retrieves chunks and summarises them
+        with the approved answer.
         """
         matched = self.match_operator_rule(question)
         if matched is not None:
+            if matched.rule.include_context:
+                logger.info(
+                    "Operator rule %s answered a Slack question with retrieved context",
+                    matched.rule.id,
+                )
+                return agent_runtime.submit(self._rule_payload(
+                    question, matched, channel_id, conversation_id, request_id,
+                    slack={"channel": channel_id, "thread_ts": thread_ts},
+                ))
             logger.info("Operator rule %s answered a Slack question", matched.rule.id)
             identifier = request_id or agent_runtime.request_id()
             return agent_runtime.submit({

@@ -113,3 +113,51 @@ test('model failure sends a persisted Slack failure notification', async () => {
     assert.equal(jobs.next(), undefined);
   } finally { jobs.close(); }
 });
+
+test('a rule that includes context is summarised by the model', async () => {
+  const jobs = new Jobs(':memory:');
+  try {
+    const job = jobs.submit({ ...payload, context: 'Reference', operator_answer: 'Use the portal.',
+      operator_summarise: true, sources: [{ source: 'operator_rule', rule_id: 'vpn' }],
+      slack: { channel: 'C1', thread_ts: '1.2' } });
+    let calls = 0;
+    let delivered;
+    await processJob(jobs, job, async (jobPayload) => {
+      calls++;
+      assert.equal(jobPayload.operator_answer, 'Use the portal.');
+      return { answer: 'Portal steps, plus Reference.', sources: jobPayload.sources, confidence: 'high' };
+    }, async (_id, _target, text) => { delivered = text; });
+    assert.equal(calls, 1);
+    assert.equal(delivered, 'Portal steps, plus Reference.');
+    assert.equal(jobs.get(job.id).status, 'done');
+    assert.equal(jobs.get(job.id).result.answer, 'Portal steps, plus Reference.');
+  } finally { jobs.close(); }
+});
+
+test('a reused request ID with a different summarise flag is rejected', async () => {
+  const jobs = new Jobs(':memory:');
+  try {
+    jobs.submit({ ...payload, operator_answer: 'Use the portal.', operator_summarise: true });
+    assert.throws(() => jobs.submit({ ...payload, operator_answer: 'Use the portal.', operator_summarise: false }),
+      /reused/);
+  } finally { jobs.close(); }
+});
+
+test('the approved answer reaches the model with the retrieved context', async () => {
+  const directory = await mkdtemp(join(tmpdir(), 'wingman-rule-'));
+  try {
+    const models = createModels();
+    const faux = fauxProvider();
+    models.setProvider(faux.provider);
+    faux.setResponses([(transcript) => {
+      const text = JSON.stringify(transcript);
+      assert.ok(text.includes('Use the portal.'), 'approved answer missing');
+      assert.ok(text.includes('Reference'), 'retrieved context missing');
+      return fauxAssistantMessage('Combined answer');
+    }]);
+    const model = faux.getModel();
+    const result = await answerJob({ ...payload, operator_answer: 'Use the portal.', operator_summarise: true },
+      { directory, models, provider: model.provider, modelId: model.id });
+    assert.equal(result.answer, 'Combined answer');
+  } finally { await rm(directory, { recursive: true, force: true }); }
+});
