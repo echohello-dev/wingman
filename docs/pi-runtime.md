@@ -88,7 +88,16 @@ The authenticated job inspection response includes a `feedback` array with
 `channel`, `message_ts`, `user_id`, `reaction` (`+1` or `-1`) and
 `recorded_at` in Unix milliseconds. Each user can contribute one record per
 reaction and reply. These records track added reactions and persist when a user
-removes the reaction in Slack. Review is available through job inspection.
+removes the reaction in Slack.
+
+Use authenticated `GET /slack-feedback` on the internal runtime to find answers
+for review. It returns an `items` array with up to 50 jobs that have a recorded
+thumbs-down, newest thumbs-down first. Each item contains the job `id`, saved
+`question` and `answer`, `thumbs_down_count` and `last_thumbs_down_at` in Unix
+milliseconds. The count covers recorded thumbs-down reactions across
+acknowledged replies for that job. Use `GET /jobs/{id}` for individual
+reactions and delivery receipts. Both routes require the runtime bearer token
+and expose saved conversation content to its holders.
 
 Delivery remains at-least-once. A crash or lost acknowledgement after Slack posts
 a message can leave a reply without a local receipt. Failed requests, including

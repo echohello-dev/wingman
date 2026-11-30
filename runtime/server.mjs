@@ -53,6 +53,9 @@ const server = createServer(async (request, response) => {
   try {
     if (request.method === 'GET' && request.url === '/health') return send(200, { status: 'healthy' });
     if (request.headers.authorization !== `Bearer ${token}`) return send(401, { error: 'Unauthorized' });
+    if (request.method === 'GET' && request.url === '/slack-feedback') {
+      return send(200, { items: jobs.recentDownvotedAnswers() });
+    }
     if (request.method === 'POST' && ['/jobs', '/slack-feedback'].includes(request.url)) {
       let raw = '';
       for await (const chunk of request) {

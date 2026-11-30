@@ -7,8 +7,26 @@ import { join } from 'node:path';
 import { tmpdir } from 'node:os';
 import { Jobs } from './jobs.mjs';
 
+test('feedback review returns the latest 50 distinct jobs in stable order', t => {
+  const jobs = new Jobs(':memory:');
+  t.after(() => jobs.close());
+  const clock = t.mock.method(Date, 'now', () => 0);
+  const ids = [];
+  for (let i = 0; i < 51; i++) {
+    clock.mock.mockImplementation(() => Math.min(i, 49));
+    const job = jobs.submit({ request_id: `answer-${i}`, question: `Question ${i}` });
+    const receipt = { channel: 'CFIXTURE', message_ts: `${i}.0001` };
+    jobs.generated(job.id, { answer: `Answer ${i}` }, true);
+    jobs.delivered(job.id, receipt);
+    assert.equal(jobs.recordSlackFeedback({ ...receipt, user_id: 'UREACTOR', reaction: '-1' }), true);
+    ids.push(job.id);
+  }
+  const expected = [...ids.slice(49).sort(), ...ids.slice(1, 49).reverse()];
+  assert.deepEqual(jobs.recentDownvotedAnswers().map(item => item.id), expected);
+});
+
 for (const [provider, model] of [['openai', 'gpt-4.1'], ['mimo', 'mimo-v2.6-flash']]) {
-test(`runtime starts with ${provider} catalog and protects job routes`, { timeout: 10000 }, async () => {
+test(`runtime starts with ${provider} catalog and protects job and feedback routes`, { timeout: 10000 }, async () => {
   const directory = await mkdtemp(join(tmpdir(), 'wingman-server-'));
   const path = join(directory, 'jobs.sqlite');
   const jobs = new Jobs(path);
@@ -43,7 +61,14 @@ test(`runtime starts with ${provider} catalog and protects job routes`, { timeou
     assert.equal((await fetch(`${url}/health`)).status, 200);
     assert.equal((await fetch(`${url}/jobs`)).status, 401);
     assert.equal((await fetch(`${url}/jobs/${job.id}`)).status, 401);
+    assert.equal((await fetch(`${url}/slack-feedback`)).status, 401);
     const headers = { authorization: 'Bearer test-secret', 'content-type': 'application/json' };
+    const review = async () => {
+      const response = await fetch(`${url}/slack-feedback`, { headers });
+      assert.equal(response.status, 200);
+      return response.json();
+    };
+    assert.deepEqual(await review(), { items: [] });
     assert.equal((await fetch(`${url}/jobs`, { method: 'POST', headers, body: '{}' })).status, 400);
     assert.equal((await fetch(`${url}/jobs`, { method: 'POST', headers, body: '{bad' })).status, 400);
     assert.equal((await fetch(`${url}/jobs/${'0'.repeat(64)}`, { headers })).status, 404);
@@ -72,11 +97,25 @@ test(`runtime starts with ${provider} catalog and protects job routes`, { timeou
     assert.equal(copies.filter(copy => copy.recorded).length, 1);
     assert.deepEqual(await (await post({ ...reaction, reaction: '+1' })).json(), { recorded: true });
     assert.deepEqual(await (await post({ ...reaction, user_id: 'UOTHER' })).json(), { recorded: true });
+    const positiveOnly = new Jobs(path);
+    try {
+      const liked = positiveOnly.submit({ ...job.payload, request_id: 'fixture-liked' });
+      positiveOnly.generated(liked.id, result, true);
+      positiveOnly.delivered(liked.id, { channel: 'CFIXTURE', message_ts: '1712.0005' });
+    } finally {
+      positiveOnly.close();
+    }
+    assert.deepEqual(await (await post({ ...reaction, message_ts: '1712.0005', reaction: '+1' })).json(),
+      { recorded: true });
     const { feedback } = await (await fetch(`${url}/jobs/${job.id}`, { headers })).json();
     assert.ok(feedback.every(entry => Number.isInteger(entry.recorded_at)));
     assert.deepEqual(feedback.map(({ recorded_at, ...entry }) => entry), [
       reaction, { ...reaction, reaction: '+1' }, { ...reaction, user_id: 'UOTHER' },
     ]);
+    assert.deepEqual(await review(), { items: [{
+      id: job.id, question: 'Fixture question', answer: 'Fixture answer', thumbs_down_count: 2,
+      last_thumbs_down_at: Math.max(...feedback.filter(entry => entry.reaction === '-1').map(entry => entry.recorded_at)),
+    }] });
     const reopened = new Jobs(path);
     try {
       assert.deepEqual(reopened.feedback(job.id).map(entry => ({ ...entry })), feedback);
