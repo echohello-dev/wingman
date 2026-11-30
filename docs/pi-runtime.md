@@ -73,10 +73,22 @@ delivery. Repeated acknowledgements of the same reply are deduplicated; distinct
 acknowledged replies are retained. Failure notifications also have receipts, but
 their jobs remain `failed` with `result.generation_failed` set.
 
-The receipt table is created automatically when opening an existing job database.
-Older completed jobs and API-only jobs return an empty array; historical reply
-timestamps cannot be recovered from the previous storage format. Reaction
-feedback collection and a feedback review surface are not implemented yet.
+The receipt and feedback tables are created automatically when opening an
+existing job database. Older completed jobs and API-only jobs return an empty
+receipts array. Historical reply timestamps are unavailable in the previous
+storage format.
+
+When someone adds a thumbs-up or thumbs-down reaction, the bot forwards the
+reply's channel and message timestamp, Slack user ID and normalised reaction to
+the authenticated runtime `POST /slack-feedback` route. The runtime records
+feedback only when the message has one matching receipt for a successful
+answer. Reactions received before the receipt is stored are ignored.
+
+The authenticated job inspection response includes a `feedback` array with
+`channel`, `message_ts`, `user_id`, `reaction` (`+1` or `-1`) and
+`recorded_at` in Unix milliseconds. Each user can contribute one record per
+reaction and reply. These records track added reactions and persist when a user
+removes the reaction in Slack. Review is available through job inspection.
 
 Delivery remains at-least-once. A crash or lost acknowledgement after Slack posts
 a message can leave a reply without a local receipt. Failed requests, including

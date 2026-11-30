@@ -14,7 +14,30 @@ export class Jobs {
         job_id TEXT NOT NULL REFERENCES jobs(id), channel TEXT NOT NULL,
         message_ts TEXT NOT NULL, delivered_at INTEGER NOT NULL,
         PRIMARY KEY (job_id, channel, message_ts)
+      );
+      CREATE INDEX IF NOT EXISTS slack_deliveries_message ON slack_deliveries(channel, message_ts);
+      CREATE TABLE IF NOT EXISTS slack_feedback (
+        job_id TEXT NOT NULL, channel TEXT NOT NULL, message_ts TEXT NOT NULL,
+        user_id TEXT NOT NULL, reaction TEXT NOT NULL CHECK (reaction IN ('+1', '-1')),
+        recorded_at INTEGER NOT NULL,
+        PRIMARY KEY (job_id, channel, message_ts, user_id, reaction),
+        FOREIGN KEY (job_id, channel, message_ts) REFERENCES slack_deliveries(job_id, channel, message_ts)
       )`);
+  }
+  recordSlackFeedback({ channel, message_ts, user_id, reaction }) {
+    const matches = this.db.prepare(`SELECT d.job_id, j.status FROM slack_deliveries d
+      JOIN jobs j ON j.id = d.job_id WHERE d.channel = ? AND d.message_ts = ? LIMIT 2`)
+      .all(channel, message_ts);
+    if (matches.length !== 1 || matches[0].status !== 'done') return false;
+    const { changes } = this.db.prepare(`INSERT INTO slack_feedback
+      (job_id, channel, message_ts, user_id, reaction, recorded_at) VALUES (?, ?, ?, ?, ?, ?)
+      ON CONFLICT (job_id, channel, message_ts, user_id, reaction) DO NOTHING`)
+      .run(matches[0].job_id, channel, message_ts, user_id, reaction, Date.now());
+    return changes === 1;
+  }
+  feedback(id) {
+    return this.db.prepare(`SELECT channel, message_ts, user_id, reaction, recorded_at FROM slack_feedback
+      WHERE job_id = ? ORDER BY recorded_at, rowid`).all(id);
   }
   submit(payload) {
     const id = createHash('sha256').update(payload.request_id).digest('hex');
