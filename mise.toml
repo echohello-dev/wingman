@@ -85,7 +85,7 @@ run = "bun run test"
 
 [tasks.test]
 description = "Run all tests"
-depends = ["test-backend", "test-runtime", "validate-kubernetes"]
+depends = ["test-backend", "test-runtime", "test-frontend", "validate-kubernetes"]
 
 [tasks.shell-backend]
 description = "Open shell in backend container"
