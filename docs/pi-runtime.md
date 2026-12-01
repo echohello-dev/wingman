@@ -90,15 +90,6 @@ The authenticated job inspection response includes a `feedback` array with
 reaction and reply. These records track added reactions and persist when a user
 removes the reaction in Slack.
 
-Use authenticated `GET /slack-feedback` on the internal runtime to find answers
-for review. It returns an `items` array with up to 50 jobs that have a recorded
-thumbs-down, newest thumbs-down first. Each item contains the job `id`, saved
-`question` and `answer`, `thumbs_down_count` and `last_thumbs_down_at` in Unix
-milliseconds. The count covers recorded thumbs-down reactions across
-acknowledged replies for that job. Use `GET /jobs/{id}` for individual
-reactions and delivery receipts. Both routes require the runtime bearer token
-and expose saved conversation content to its holders.
-
 Delivery remains at-least-once. A crash or lost acknowledgement after Slack posts
 a message can leave a reply without a local receipt. Failed requests, including
 acknowledgements missing a channel or message timestamp, follow the existing retry
@@ -113,6 +104,39 @@ A job payload may carry an `operator_answer` with the rule's approved wording.
 On its own the runtime returns that text without a model call. With
 `operator_summarise` set, the runtime sends the approved wording to the model
 alongside the retrieved context and returns the model's summary instead.
+
+## Review answers with thumbs-down feedback
+
+From the Compose project directory, query the running Pi runtime inside its
+container. The command uses the container's existing `PI_RUNTIME_TOKEN` without
+printing it or publishing the runtime port.
+
+```sh
+docker compose exec -T runtime node --input-type=module - <<'JS'
+const response = await fetch('http://127.0.0.1:8002/slack-feedback', {
+  headers: { authorization: `Bearer ${process.env.PI_RUNTIME_TOKEN}` },
+});
+if (!response.ok) throw new Error(`Feedback review failed (HTTP ${response.status})`);
+console.log(JSON.stringify(await response.json(), null, 2));
+JS
+```
+
+`items` contains up to 50 answered jobs, ordered by most recent recorded
+thumbs-down. An empty `items` array means the runtime has no saved answers with
+recorded thumbs-down feedback. Each item includes the saved `question` and
+`answer`, the job `id`, `thumbs_down_count` across acknowledged replies, and
+`last_thumbs_down_at` in Unix milliseconds. The count reflects recorded events,
+so it can differ from the reactions currently visible in Slack. For individual
+reactions and delivery receipts, use the same authenticated request with
+`/jobs/{id}` in place of `/slack-feedback`.
+
+Run the command from a trusted operator session and keep its output private.
+It contains saved Slack conversation content, and the per-job route also
+includes Slack user IDs. HTTP 401 means the runtime rejected the bearer token.
+
+Use `mise run test-runtime` to reproduce the review flow locally with temporary
+SQLite data and fixture reactions. The tests cover authentication, empty
+results, duplicate reactions and the 50-job limit without connecting to Slack.
 
 ## Live MiMo smoke test with Pi's credential
 
