@@ -22,7 +22,9 @@ test('feedback review returns the latest 50 distinct jobs in stable order', t =>
     ids.push(job.id);
   }
   const expected = [...ids.slice(49).sort(), ...ids.slice(1, 49).reverse()];
-  assert.deepEqual(jobs.recentDownvotedAnswers().map(item => item.id), expected);
+  const items = jobs.recentDownvotedAnswers();
+  assert.deepEqual(items.map(item => item.id), expected);
+  assert.ok(items.every(item => item.channel_id === null));
 });
 
 for (const [provider, model] of [['openai', 'gpt-4.1'], ['mimo', 'mimo-v2.6-flash']]) {
@@ -31,7 +33,7 @@ test(`runtime starts with ${provider} catalog and protects job and feedback rout
   const path = join(directory, 'jobs.sqlite');
   const jobs = new Jobs(path);
   const job = jobs.submit({ request_id: 'fixture-receipt', conversation_id: 'fixture-thread',
-    question: 'Fixture question', context: '', sources: [], slack: { channel: 'CFIXTURE' } });
+    question: 'Fixture question', context: '', sources: [], slack: { channel: 'CRETRIEVAL' } });
   const result = { answer: 'Fixture answer', sources: [], confidence: 'high' };
   jobs.generated(job.id, result, true);
   jobs.delivered(job.id, { channel: 'CFIXTURE', message_ts: '1712.0002' });
@@ -113,7 +115,8 @@ test(`runtime starts with ${provider} catalog and protects job and feedback rout
       reaction, { ...reaction, reaction: '+1' }, { ...reaction, user_id: 'UOTHER' },
     ]);
     assert.deepEqual(await review(), { items: [{
-      id: job.id, question: 'Fixture question', answer: 'Fixture answer', thumbs_down_count: 2,
+      id: job.id, question: 'Fixture question', answer: 'Fixture answer', channel_id: 'CRETRIEVAL',
+      thumbs_down_count: 2,
       last_thumbs_down_at: Math.max(...feedback.filter(entry => entry.reaction === '-1').map(entry => entry.recorded_at)),
     }] });
     const reopened = new Jobs(path);
