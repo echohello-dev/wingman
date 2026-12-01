@@ -43,6 +43,7 @@ export class Jobs {
     return this.db.prepare(`SELECT j.id,
       json_extract(j.payload, '$.question') AS question,
       json_extract(j.result, '$.answer') AS answer,
+      json_extract(j.payload, '$.slack.channel') AS channel_id,
       COUNT(*) AS thumbs_down_count,
       MAX(f.recorded_at) AS last_thumbs_down_at
       FROM slack_feedback f JOIN jobs j ON j.id = f.job_id

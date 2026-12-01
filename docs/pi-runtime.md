@@ -124,11 +124,13 @@ JS
 `items` contains up to 50 answered jobs, ordered by most recent recorded
 thumbs-down. An empty `items` array means the runtime has no saved answers with
 recorded thumbs-down feedback. Each item includes the saved `question` and
-`answer`, the job `id`, `thumbs_down_count` across acknowledged replies, and
-`last_thumbs_down_at` in Unix milliseconds. The count reflects recorded events,
-so it can differ from the reactions currently visible in Slack. For individual
-reactions and delivery receipts, use the same authenticated request with
-`/jobs/{id}` in place of `/slack-feedback`.
+`answer`, the job `id`, the original Slack `channel_id`, `thumbs_down_count`
+across acknowledged replies, and `last_thumbs_down_at` in Unix milliseconds.
+The channel comes from the saved job and is `null` when the job has no saved
+Slack channel. The count reflects recorded events, so it can differ from the
+reactions currently visible in Slack. For individual reactions and delivery
+receipts, use the same authenticated request with `/jobs/{id}` in place of
+`/slack-feedback`.
 
 Run the command from a trusted operator session and keep its output private.
 It contains saved Slack conversation content, and the per-job route also
