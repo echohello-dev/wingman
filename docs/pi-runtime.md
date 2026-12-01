@@ -132,6 +132,12 @@ reactions currently visible in Slack. For individual reactions and delivery
 receipts, use the same authenticated request with `/jobs/{id}` in place of
 `/slack-feedback`.
 
+To review a single channel, replace the path with
+`/slack-feedback?channel_id=C123`, using the original Slack channel ID. The
+runtime filters before selecting the latest 50 answers. An unmatched channel
+returns an empty list. A blank or repeated `channel_id` returns HTTP 400, and
+surrounding whitespace is trimmed.
+
 Run the command from a trusted operator session and keep its output private.
 It contains saved Slack conversation content, and the per-job route also
 includes Slack user IDs. HTTP 401 means the runtime rejected the bearer token.

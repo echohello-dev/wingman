@@ -53,8 +53,15 @@ const server = createServer(async (request, response) => {
   try {
     if (request.method === 'GET' && request.url === '/health') return send(200, { status: 'healthy' });
     if (request.headers.authorization !== `Bearer ${token}`) return send(401, { error: 'Unauthorized' });
-    if (request.method === 'GET' && request.url === '/slack-feedback') {
-      return send(200, { items: jobs.recentDownvotedAnswers() });
+    if (request.method === 'GET' &&
+        (request.url === '/slack-feedback' || request.url.startsWith('/slack-feedback?'))) {
+      const { searchParams } = new URL(request.url, 'http://localhost');
+      const channels = searchParams.getAll('channel_id');
+      const channelId = channels[0]?.trim() ?? null;
+      if (channels.length > 1 || channelId === '') {
+        return send(400, { error: 'channel_id must be a single non-blank value' });
+      }
+      return send(200, { items: jobs.recentDownvotedAnswers(channelId) });
     }
     if (request.method === 'POST' && ['/jobs', '/slack-feedback'].includes(request.url)) {
       let raw = '';
