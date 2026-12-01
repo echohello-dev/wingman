@@ -2,22 +2,30 @@
 Tests for RAG engine with conversation memory
 """
 from datetime import datetime, timedelta
+from unittest.mock import Mock
 
 import pytest
+from sqlalchemy import create_engine
+from sqlalchemy.orm import sessionmaker
+
+from app import agent_runtime, rag
 from app.config import settings
-from app.database import ConversationHistory, SessionLocal, init_db
+from app.database import ConversationHistory
 from app.rag import rag_engine
+from app.vector_store import vector_store
 
 
-@pytest.fixture(scope="function")
-def db():
-    """Create a fresh database for each test"""
-    init_db()
-    session = SessionLocal()
-    yield session
-    session.query(ConversationHistory).delete()
-    session.commit()
-    session.close()
+@pytest.fixture
+def db(monkeypatch):
+    engine = create_engine("sqlite://")
+    try:
+        ConversationHistory.__table__.create(engine)
+        sessions = sessionmaker(bind=engine)
+        monkeypatch.setattr(rag, "SessionLocal", sessions)
+        with sessions() as session:
+            yield session
+    finally:
+        engine.dispose()
 
 
 def test_store_conversation_turn(db):
@@ -168,19 +176,25 @@ def test_conversation_memory_window_limit(db):
 
 def test_generate_response_uses_pi_conversation(db, monkeypatch):
     """New turns go through Pi rather than the legacy PostgreSQL history."""
-    from app import agent_runtime
-    from app.vector_store import vector_store
-
-    monkeypatch.setattr(vector_store, "similarity_search", lambda _: [])
-    captured = []
+    search = Mock(return_value=[])
     result = {"answer": "Pi answer", "sources": [], "confidence": "low"}
-    monkeypatch.setattr(agent_runtime, "generate", lambda payload: captured.append(payload) or result)
+    generate = Mock(return_value=result)
+    monkeypatch.setattr(rag_engine, "match_operator_rule", lambda _: None)
+    monkeypatch.setattr(vector_store, "similarity_search", search)
+    monkeypatch.setattr(agent_runtime, "generate", generate)
+
     assert rag_engine.generate_response(
         "What is RAG?", channel_id="channel456", conversation_id="test:response",
         user_id="user123", message_ts="1234567890.123456",
     ) == result
-    assert captured[0]["conversation_id"] == "test:response"
-    assert captured[0]["request_id"] == "slack:channel456:1234567890.123456"
+    search.assert_called_once_with("What is RAG?", channel_id="channel456")
+    generate.assert_called_once_with({
+        "conversation_id": "test:response",
+        "request_id": "slack:channel456:1234567890.123456",
+        "question": "What is RAG?",
+        "context": "",
+        "sources": [],
+    })
     assert not db.query(ConversationHistory).filter(
         ConversationHistory.conversation_id == "test:response"
     ).count()
