@@ -89,6 +89,19 @@ of `CTARGET` and a distance cutoff of 1. It contains no real workspace content.
 The [narrow screen capture](images/retrieval-preview-mobile.png) shows the same
 result at a width of 390 pixels.
 
+## Investigate a weak Slack answer
+
+Find the saved question and job ID in the [thumbs-down feedback list](pi-runtime.md#review-answers-with-thumbs-down-feedback).
+Use the job ID to inspect `/jobs/{id}` and take the channel ID from the delivery
+receipt for the reply you are investigating. Enter that channel ID and the saved
+question in the dashboard's **Retrieval** tab. Check whether the expected source
+appears in the ranked chunks and compare its distance with the current cutoff.
+
+The preview uses the current index and retrieval settings. Treat it as a fresh
+diagnostic, since sources, embeddings and settings can change after the answer
+was posted. Pinned operator rules only use retrieved chunks when configured to
+include context. Keep the saved question and returned chunk text private.
+
 ## Retry saved document indexing
 
 In the dashboard, open **Documents**, select a saved document and choose
