@@ -39,7 +39,7 @@ export class Jobs {
     return this.db.prepare(`SELECT channel, message_ts, user_id, reaction, recorded_at FROM slack_feedback
       WHERE job_id = ? ORDER BY recorded_at, rowid`).all(id);
   }
-  recentDownvotedAnswers() {
+  recentDownvotedAnswers(channelId = null) {
     return this.db.prepare(`SELECT j.id,
       json_extract(j.payload, '$.question') AS question,
       json_extract(j.result, '$.answer') AS answer,
@@ -48,9 +48,10 @@ export class Jobs {
       MAX(f.recorded_at) AS last_thumbs_down_at
       FROM slack_feedback f JOIN jobs j ON j.id = f.job_id
       WHERE f.reaction = '-1' AND j.status = 'done'
+        AND (? IS NULL OR json_extract(j.payload, '$.slack.channel') = ?)
       GROUP BY j.id
       ORDER BY last_thumbs_down_at DESC, j.id
-      LIMIT 50`).all();
+      LIMIT 50`).all(channelId, channelId);
   }
   submit(payload) {
     const id = createHash('sha256').update(payload.request_id).digest('hex');

@@ -14,7 +14,11 @@ test('feedback review returns the latest 50 distinct jobs in stable order', t =>
   const ids = [];
   for (let i = 0; i < 51; i++) {
     clock.mock.mockImplementation(() => Math.min(i, 49));
-    const job = jobs.submit({ request_id: `answer-${i}`, question: `Question ${i}` });
+    const job = jobs.submit({
+      request_id: `answer-${i}`,
+      question: `Question ${i}`,
+      ...(i === 0 && { slack: { channel: 'CRETRIEVAL' } }),
+    });
     const receipt = { channel: 'CFIXTURE', message_ts: `${i}.0001` };
     jobs.generated(job.id, { answer: `Answer ${i}` }, true);
     jobs.delivered(job.id, receipt);
@@ -25,6 +29,8 @@ test('feedback review returns the latest 50 distinct jobs in stable order', t =>
   const items = jobs.recentDownvotedAnswers();
   assert.deepEqual(items.map(item => item.id), expected);
   assert.ok(items.every(item => item.channel_id === null));
+  assert.deepEqual(jobs.recentDownvotedAnswers('CRETRIEVAL').map(item => item.id), [ids[0]]);
+  assert.deepEqual(jobs.recentDownvotedAnswers('CFIXTURE'), []);
 });
 
 for (const [provider, model] of [['openai', 'gpt-4.1'], ['mimo', 'mimo-v2.6-flash']]) {
@@ -64,9 +70,10 @@ test(`runtime starts with ${provider} catalog and protects job and feedback rout
     assert.equal((await fetch(`${url}/jobs`)).status, 401);
     assert.equal((await fetch(`${url}/jobs/${job.id}`)).status, 401);
     assert.equal((await fetch(`${url}/slack-feedback`)).status, 401);
+    assert.equal((await fetch(`${url}/slack-feedback?channel_id=CRETRIEVAL`)).status, 401);
     const headers = { authorization: 'Bearer test-secret', 'content-type': 'application/json' };
-    const review = async () => {
-      const response = await fetch(`${url}/slack-feedback`, { headers });
+    const review = async (query = '') => {
+      const response = await fetch(`${url}/slack-feedback${query}`, { headers });
       assert.equal(response.status, 200);
       return response.json();
     };
@@ -114,11 +121,17 @@ test(`runtime starts with ${provider} catalog and protects job and feedback rout
     assert.deepEqual(feedback.map(({ recorded_at, ...entry }) => entry), [
       reaction, { ...reaction, reaction: '+1' }, { ...reaction, user_id: 'UOTHER' },
     ]);
-    assert.deepEqual(await review(), { items: [{
+    const expectedReview = { items: [{
       id: job.id, question: 'Fixture question', answer: 'Fixture answer', channel_id: 'CRETRIEVAL',
       thumbs_down_count: 2,
       last_thumbs_down_at: Math.max(...feedback.filter(entry => entry.reaction === '-1').map(entry => entry.recorded_at)),
-    }] });
+    }] };
+    assert.deepEqual(await review(), expectedReview);
+    assert.deepEqual(await review('?channel_id=%20CRETRIEVAL%20'), expectedReview);
+    assert.deepEqual(await review('?channel_id=CFIXTURE'), { items: [] });
+    for (const query of ['?channel_id=%20', '?channel_id=CRETRIEVAL&channel_id=CFIXTURE']) {
+      assert.equal((await fetch(`${url}/slack-feedback${query}`, { headers })).status, 400);
+    }
     const reopened = new Jobs(path);
     try {
       assert.deepEqual(reopened.feedback(job.id).map(entry => ({ ...entry })), feedback);
