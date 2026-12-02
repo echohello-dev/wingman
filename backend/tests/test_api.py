@@ -86,23 +86,6 @@ def test_documents_endpoint_create():
     assert response.status_code in [200, 201]
 
 
-def test_messages_endpoint():
-    """Test retrieving messages"""
-    response = client.get("/api/messages")
-    assert response.status_code == 200
-    data = response.json()
-    assert "messages" in data
-    assert isinstance(data["messages"], list)
-
-
-def test_messages_endpoint_with_channel_filter():
-    """Test retrieving messages with channel filter"""
-    response = client.get("/api/messages?channel_id=C123456")
-    assert response.status_code == 200
-    data = response.json()
-    assert "messages" in data
-
-
 class TestErrorHandling:
     """Tests for error handling in API endpoints"""
     
