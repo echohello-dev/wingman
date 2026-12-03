@@ -243,8 +243,14 @@ class TestCreateDocument:
 
     @pytest.mark.parametrize("source", [None, " \tdocs\n "])
     def test_creates_readable_document_and_indexes_preserved_content(self, source):
-        content = "\n    def reset_vpn():\n        return 'IT portal'\n\n"
-        payload = {"title": " \tVPN guide\n ", "content": content}
+        title = "VPN guide (Zürich)"
+        content = (
+            "\n# VPN reset\n\n"
+            "Use the IT portal → Access.\n\n"
+            "    def reset_vpn():\n"
+            "        return 'IT portal'\n\n"
+        )
+        payload = {"title": f" \t{title}\n ", "content": content}
         if source is not None:
             payload["source"] = source
         expected_source = "api" if source is None else "docs"
@@ -252,9 +258,9 @@ class TestCreateDocument:
             response = client.post("/api/documents", json=payload)
         assert response.status_code == 200
         document_id = response.json()["id"]
-        index.assert_called_once_with("VPN guide", content, expected_source, document_id=document_id)
+        index.assert_called_once_with(title, content, expected_source, document_id=document_id)
         detail = client.get(f"/api/documents/{document_id}").json()
-        assert detail["title"] == "VPN guide"
+        assert detail["title"] == title
         assert detail["content"] == content
         assert detail["source"] == expected_source
         with TestingSession() as db:
