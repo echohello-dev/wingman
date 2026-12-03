@@ -1,22 +1,109 @@
-"""
-Tests for Slack file upload and processing
-"""
-import io
+"""Offline tests for Slack file upload and processing."""
 
+import os
+from unittest.mock import Mock, patch
+
+import httpx
 import pytest
-from app.database import Document, SessionLocal, init_db
-from app.slack_bot import slack_bot
+from sqlalchemy import create_engine
+from sqlalchemy.orm import sessionmaker
+
+FIXTURE_TOKEN = "xoxb-fixture-only"
+FILE_URL = "https://files.example.test/vpn-guide.txt"
+FILE_TEXT = "Use the IT portal to reset VPN."
+FILE_EVENT = {"file_id": "FTEST", "channel_id": "CTEST", "user_id": "UTEST"}
+SHARE_TS = "1700000000.000001"
+
+with (
+    patch.dict(os.environ, {
+        "SLACK_BOT_TOKEN": FIXTURE_TOKEN,
+        "SLACK_SIGNING_SECRET": "fixture-only",
+    }),
+    patch("slack_sdk.WebClient.auth_test", return_value={
+        "ok": True, "bot_id": "BTEST", "user_id": "UBOT", "team_id": "TTEST",
+    }),
+):
+    import app.slack_bot as bot_module
+    from app.database import Document
+    from app.slack_bot import slack_bot
 
 
-@pytest.fixture(scope="function")
-def db():
-    """Create a fresh database for each test"""
-    init_db()
-    session = SessionLocal()
-    yield session
-    session.query(Document).delete()
-    session.commit()
-    session.close()
+@pytest.fixture
+def file_upload(monkeypatch):
+    engine = create_engine("sqlite://")
+    Document.__table__.create(engine)
+    sessions = sessionmaker(bind=engine)
+
+    slack = Mock()
+    slack.files_info.return_value = {"file": {
+        "id": "FTEST",
+        "name": "vpn-guide.txt",
+        "url_private": FILE_URL,
+        "filetype": "txt",
+        "mimetype": "text/plain",
+        "created": 1700000000,
+        "shares": {"public": {"CTEST": [{"ts": SHARE_TS}]}},
+    }}
+    listeners = {}
+
+    def event(name):
+        def register(listener):
+            listeners[name] = listener
+            return listener
+        return register
+
+    download = Mock()
+    with patch.object(bot_module.httpx, "Client") as http_client:
+        http_client.return_value.__enter__.return_value = download
+        index = Mock()
+        monkeypatch.setattr(slack_bot, "app", Mock(event=event))
+        monkeypatch.setattr(slack_bot, "client", slack)
+        monkeypatch.setattr(bot_module.settings, "SLACK_BOT_TOKEN", FIXTURE_TOKEN)
+        monkeypatch.setattr(bot_module, "SessionLocal", sessions)
+        monkeypatch.setattr(bot_module.rag_engine, "index_document", index)
+        slack_bot._register_handlers()
+        try:
+            yield listeners["file_shared"], sessions, slack, download, index
+        finally:
+            engine.dispose()
+
+
+def test_file_shared_saves_and_indexes_download_before_acknowledging(file_upload):
+    listener, sessions, slack, download, index = file_upload
+    download.get.return_value = httpx.Response(200, content=FILE_TEXT.encode())
+    effects = Mock()
+    effects.attach_mock(index, "index")
+    effects.attach_mock(slack.reactions_add, "react")
+
+    listener(FILE_EVENT, say=Mock())
+
+    slack.files_info.assert_called_once_with(file="FTEST")
+    download.get.assert_called_once_with(FILE_URL, headers={"Authorization": f"Bearer {FIXTURE_TOKEN}"})
+    with sessions() as db:
+        document = db.query(Document).one()
+        assert (document.title, document.content, document.source) == (
+            "vpn-guide.txt", FILE_TEXT, "slack_upload",
+        )
+        assert document.doc_metadata == {
+            "channel_id": "CTEST", "user_id": "UTEST", "file_id": "FTEST",
+            "file_type": "txt", "uploaded_at": 1700000000,
+        }
+    index.assert_called_once_with(title="vpn-guide.txt", content=FILE_TEXT, source="slack_upload:CTEST")
+    slack.reactions_add.assert_called_once_with(channel="CTEST", timestamp=SHARE_TS, name="white_check_mark")
+    assert [effect[0] for effect in effects.mock_calls] == ["index", "react"]
+
+
+def test_file_shared_failed_download_skips_saving_indexing_and_acknowledgement(file_upload):
+    listener, sessions, slack, download, index = file_upload
+    download.get.return_value = httpx.Response(403)
+
+    listener(FILE_EVENT, say=Mock())
+
+    download.get.assert_called_once()
+    with sessions() as db:
+        assert db.query(Document).count() == 0
+    index.assert_not_called()
+    slack.reactions_add.assert_not_called()
 
 
 class TestFileContentExtraction:
@@ -118,7 +205,7 @@ class TestFileContentExtraction:
 class TestProcessFileMethod:
     """Tests for file processing and indexing"""
     
-    def test_process_file_missing_url(self):
+    def test_process_file_missing_url(self, file_upload):
         """Test handling of file without URL"""
         file_data = {
             "id": "F123",
