@@ -2,7 +2,10 @@
   "name": "wingman-runtime",
   "private": true,
   "type": "module",
-  "scripts": {"start": "node server.mjs", "test": "node --test"},
+  "scripts": {
+    "start": "node server.mjs",
+    "test": "node --import ./fixtures/block-unmocked-slack.mjs --test"
+  },
   "dependencies": {
     "@earendil-works/chord": "1.3.0",
     "@earendil-works/pi-ai": "1.3.0",
