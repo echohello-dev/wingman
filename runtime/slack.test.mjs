@@ -12,6 +12,15 @@ const payload = { request_id: 'receipt-fixture', conversation_id: 'thread-fixtur
   operator_answer: 'Use the IT portal.', slack: { channel: 'CFIXTURE', thread_ts: '1712.0001' } };
 const receipt = { channel: 'CFIXTURE', message_ts: '1712.0002' };
 
+test('default Slack delivery is blocked by the runtime test runner', async t => {
+  // Keep the probe offline even if the test runner stops loading the guard.
+  t.mock.method(AbortSignal, 'timeout', () => AbortSignal.abort());
+  await assert.rejects(
+    deliverSlack('a'.repeat(64), payload.slack, payload.operator_answer, { token: 'fixture-only' }),
+    { message: 'Slack HTTP calls must be mocked in runtime tests' },
+  );
+});
+
 test('acknowledged Slack reply survives a restart with its question and answer', async () => {
   const directory = await mkdtemp(join(tmpdir(), 'wingman-receipt-'));
   const path = join(directory, 'jobs.sqlite');

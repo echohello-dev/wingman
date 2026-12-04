@@ -246,7 +246,7 @@ run = "node server.mjs"
 [tasks.test-runtime]
 description = "Test Pi persistence, retries, and reply delivery"
 dir = "runtime"
-run = "node --test"
+run = "bun run test"
 
 [tasks.test-runtime-live]
 description = "Run paid MiMo smoke test using the API key from local Pi (no Slack messages)"
