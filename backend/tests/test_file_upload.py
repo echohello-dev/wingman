@@ -248,28 +248,3 @@ class TestProcessFileMethod:
         
         assert "echo" in result
         assert "Hello World" in result
-
-
-class TestConversationIds:
-    """Tests for conversation ID generation in Slack bot handlers"""
-    
-    def test_thread_conversation_id_format(self):
-        """Test that thread mentions use correct conversation ID format"""
-        # The bot should generate IDs like: thread:{channel_id}:{thread_ts}
-        # This is verified in the handle_mention function
-        expected_format = "thread:C123456:1234567890.123456"
-        
-        assert expected_format.startswith("thread:")
-        parts = expected_format.split(":")
-        assert len(parts) == 3
-        assert parts[0] == "thread"
-    
-    def test_dm_conversation_id_format(self):
-        """Test that DMs use correct conversation ID format"""
-        # The bot should generate IDs like: dm:{user_id}
-        expected_format = "dm:U123456"
-        
-        assert expected_format.startswith("dm:")
-        parts = expected_format.split(":")
-        assert len(parts) == 2
-        assert parts[0] == "dm"
