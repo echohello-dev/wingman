@@ -60,16 +60,17 @@ class SlackBot:
             if event.get("channel_type") != "im" or event.get("bot_id") or event.get("subtype"):
                 return
             channel = event["channel"]
+            thread = event.get("thread_ts") or event["ts"]
             team = context.get("team_id", "unknown")
             try:
                 self._store_message(event)
                 rag_engine.submit_slack(
                     event.get("text", ""), channel, f"{team}:dm:{channel}:{event['user']}",
-                    f"{team}:dm:{channel}:{event['ts']}", event.get("thread_ts") or event["ts"],
+                    f"{team}:dm:{channel}:{event['ts']}", thread,
                 )
             except Exception:
                 logger.exception("Failed to enqueue DM")
-                client.chat_postMessage(channel=channel, thread_ts=event['ts'],
+                client.chat_postMessage(channel=channel, thread_ts=thread,
                     text="I couldn't queue your question. Please try again.")
 
         @self.app.command("/wingman")
