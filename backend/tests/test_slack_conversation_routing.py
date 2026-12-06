@@ -83,3 +83,33 @@ def test_dm_preserves_conversation_identity_and_reply_thread(slack_listeners, th
         ),
     ]
     assert slack.mock_calls == []
+
+
+@pytest.mark.parametrize(
+    ("thread_fields", "expected_thread"),
+    [({}, EVENT_TS), ({"thread_ts": THREAD_TS}, THREAD_TS)],
+    ids=["top-level", "thread-reply"],
+)
+def test_dm_queue_failure_replies_in_original_thread(slack_listeners, thread_fields, expected_thread):
+    listeners, slack, store, rag = slack_listeners
+    event = {
+        "channel": "DTEST",
+        "channel_type": "im",
+        "user": "UTEST",
+        "ts": EVENT_TS,
+        "text": QUESTION,
+        **thread_fields,
+    }
+    rag.submit_slack.side_effect = RuntimeError("queue unavailable")
+
+    listeners["message"](event, slack, {"team_id": "TTEST"})
+
+    store.assert_called_once_with(event)
+    rag.submit_slack.assert_called_once_with(
+        QUESTION, "DTEST", "TTEST:dm:DTEST:UTEST", f"TTEST:dm:DTEST:{EVENT_TS}", expected_thread,
+    )
+    slack.chat_postMessage.assert_called_once_with(
+        channel="DTEST",
+        thread_ts=expected_thread,
+        text="I couldn't queue your question. Please try again.",
+    )
