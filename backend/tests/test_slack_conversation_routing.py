@@ -4,6 +4,7 @@ import os
 from unittest.mock import Mock, call, patch
 
 import pytest
+from sqlalchemy.orm import Session
 
 with (
     patch.dict(os.environ, {
@@ -34,19 +35,24 @@ def slack_listeners(monkeypatch):
 
     bot = bot_module.slack_bot
     slack = Mock()
-    store = Mock()
     rag = Mock()
     monkeypatch.setattr(bot, "app", Mock(event=event))
     monkeypatch.setattr(bot, "client", slack)
-    monkeypatch.setattr(bot, "_store_message", store)
     monkeypatch.setattr(bot_module, "rag_engine", rag)
     bot._register_handlers()
-    return listeners, slack, store, rag
+    return listeners, slack, rag
+
+
+@pytest.fixture
+def store(monkeypatch):
+    store = Mock()
+    monkeypatch.setattr(bot_module.slack_bot, "_store_message", store)
+    return store
 
 
 @pytest.mark.parametrize("thread_ts", [None, THREAD_TS], ids=["top-level", "thread-reply"])
-def test_mention_uses_thread_context_and_event_identity(slack_listeners, thread_ts):
-    listeners, slack, store, rag = slack_listeners
+def test_mention_uses_thread_context_and_event_identity(slack_listeners, store, thread_ts):
+    listeners, slack, rag = slack_listeners
     event = {"channel": "CTEST", "user": "UTEST", "ts": EVENT_TS, "text": f"<@UBOT> {QUESTION}"}
     if thread_ts is not None:
         event["thread_ts"] = thread_ts
@@ -68,8 +74,8 @@ def test_mention_uses_thread_context_and_event_identity(slack_listeners, thread_
 
 
 @pytest.mark.parametrize("thread_ts", [None, THREAD_TS], ids=["top-level", "thread-reply"])
-def test_dm_preserves_conversation_identity_and_reply_thread(slack_listeners, thread_ts):
-    listeners, slack, store, rag = slack_listeners
+def test_dm_preserves_conversation_identity_and_reply_thread(slack_listeners, store, thread_ts):
+    listeners, slack, rag = slack_listeners
     event = {"channel": "DTEST", "channel_type": "im", "user": "UTEST", "ts": EVENT_TS, "text": QUESTION}
     if thread_ts is not None:
         event["thread_ts"] = thread_ts
@@ -90,8 +96,8 @@ def test_dm_preserves_conversation_identity_and_reply_thread(slack_listeners, th
     [({}, EVENT_TS), ({"thread_ts": THREAD_TS}, THREAD_TS)],
     ids=["top-level", "thread-reply"],
 )
-def test_dm_queue_failure_replies_in_original_thread(slack_listeners, thread_fields, expected_thread):
-    listeners, slack, store, rag = slack_listeners
+def test_dm_queue_failure_replies_in_original_thread(slack_listeners, store, thread_fields, expected_thread):
+    listeners, slack, rag = slack_listeners
     event = {
         "channel": "DTEST",
         "channel_type": "im",
@@ -113,3 +119,24 @@ def test_dm_queue_failure_replies_in_original_thread(slack_listeners, thread_fie
         thread_ts=expected_thread,
         text="I couldn't queue your question. Please try again.",
     )
+
+
+def test_dm_releases_storage_session_after_failed_commit(slack_listeners, monkeypatch, caplog):
+    listeners, slack, rag = slack_listeners
+    event = {"channel": "DTEST", "channel_type": "im", "user": "UTEST", "ts": EVENT_TS, "text": QUESTION}
+
+    with Session() as session:
+        commit = Mock(side_effect=RuntimeError("database unavailable"))
+        monkeypatch.setattr(session, "commit", commit)
+        monkeypatch.setattr(bot_module, "SessionLocal", lambda: session)
+
+        listeners["message"](event, slack, {"team_id": "TTEST"})
+
+        commit.assert_called_once_with()
+        assert not session.in_transaction()
+
+    assert "Error storing message: database unavailable" in caplog.text
+    rag.submit_slack.assert_called_once_with(
+        QUESTION, "DTEST", "TTEST:dm:DTEST:UTEST", f"TTEST:dm:DTEST:{EVENT_TS}", EVENT_TS,
+    )
+    slack.chat_postMessage.assert_not_called()

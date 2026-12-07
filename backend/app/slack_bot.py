@@ -170,18 +170,17 @@ class SlackBot:
     def _store_message(self, event: Dict[str, Any]):
         """Store message in database"""
         try:
-            db = SessionLocal()
-            message = SlackMessage(
-                message_ts=event.get("ts"),
-                channel_id=event.get("channel"),
-                user_id=event.get("user"),
-                text=event.get("text"),
-                thread_ts=event.get("thread_ts"),
-                msg_metadata=event
-            )
-            db.add(message)
-            db.commit()
-            db.close()
+            with SessionLocal() as db:
+                message = SlackMessage(
+                    message_ts=event.get("ts"),
+                    channel_id=event.get("channel"),
+                    user_id=event.get("user"),
+                    text=event.get("text"),
+                    thread_ts=event.get("thread_ts"),
+                    msg_metadata=event
+                )
+                db.add(message)
+                db.commit()
         except Exception as e:
             logger.error(f"Error storing message: {e}")
     
