@@ -45,8 +45,13 @@ class SlackBot:
             try:
                 self._store_message(event)
                 rag_engine.index_slack_thread(self._get_thread_messages(channel, thread), channel)
+                question = event.get("text", "")
+                bot_user_id = context.get("bot_user_id")
+                if bot_user_id:
+                    mention = f"<@{bot_user_id}>"
+                    question = question.replace(f" {mention} ", " ").replace(mention, "")
                 rag_engine.submit_slack(
-                    event.get("text", "").split(">", 1)[-1].strip(), channel,
+                    question.strip(), channel,
                     f"{team}:thread:{channel}:{thread}",
                     f"{team}:mention:{channel}:{event['ts']}", thread,
                 )
