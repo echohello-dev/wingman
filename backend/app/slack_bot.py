@@ -223,22 +223,21 @@ class SlackBot:
                 return False
             
             # Store in database
-            db = SessionLocal()
-            document = Document(
-                title=file_name,
-                content=content,
-                source="slack_upload",
-                doc_metadata={
-                    "channel_id": channel_id,
-                    "user_id": user_id,
-                    "file_id": file_data.get("id"),
-                    "file_type": file_type,
-                    "uploaded_at": file_data.get("created")
-                }
-            )
-            db.add(document)
-            db.commit()
-            db.close()
+            with SessionLocal() as db:
+                document = Document(
+                    title=file_name,
+                    content=content,
+                    source="slack_upload",
+                    doc_metadata={
+                        "channel_id": channel_id,
+                        "user_id": user_id,
+                        "file_id": file_data.get("id"),
+                        "file_type": file_type,
+                        "uploaded_at": file_data.get("created")
+                    }
+                )
+                db.add(document)
+                db.commit()
             
             # Index in vector store
             rag_engine.index_document(

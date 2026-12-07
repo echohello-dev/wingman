@@ -106,6 +106,30 @@ def test_file_shared_failed_download_skips_saving_indexing_and_acknowledgement(f
     slack.reactions_add.assert_not_called()
 
 
+def test_file_shared_releases_storage_session_after_failed_commit(file_upload, monkeypatch, caplog):
+    listener, sessions, slack, download, index = file_upload
+    download.get.return_value = httpx.Response(200, content=FILE_TEXT.encode())
+
+    with sessions() as db:
+        def fail_commit():
+            db.flush()
+            raise RuntimeError("database unavailable")
+
+        monkeypatch.setattr(db, "commit", fail_commit)
+        monkeypatch.setattr(bot_module, "SessionLocal", lambda: db)
+
+        listener(FILE_EVENT, say=Mock())
+
+        assert not db.in_transaction()
+
+    with sessions() as db:
+        assert db.query(Document).count() == 0
+    assert "Error processing file: database unavailable" in caplog.text
+    assert "Could not index file: vpn-guide.txt" in caplog.text
+    index.assert_not_called()
+    slack.reactions_add.assert_not_called()
+
+
 class TestFileContentExtraction:
     """Tests for file content extraction from various formats"""
     
