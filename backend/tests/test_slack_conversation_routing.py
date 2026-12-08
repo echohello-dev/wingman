@@ -63,7 +63,7 @@ def test_mention_uses_thread_context_and_event_identity(slack_listeners, store, 
     listeners["app_mention"](event, slack, {"team_id": "TTEST", "bot_user_id": "UBOT"})
 
     store.assert_called_once_with(event)
-    slack.conversations_replies.assert_called_once_with(channel="CTEST", ts=root_ts)
+    slack.conversations_replies.assert_called_once_with(channel="CTEST", ts=root_ts, cursor=None, limit=200)
     assert rag.mock_calls == [
         call.index_slack_thread(messages, "CTEST"),
         call.submit_slack(
@@ -71,6 +71,64 @@ def test_mention_uses_thread_context_and_event_identity(slack_listeners, store, 
         ),
     ]
     slack.chat_postMessage.assert_not_called()
+
+
+def test_mention_indexes_all_thread_pages_before_enqueuing(slack_listeners, store):
+    listeners, slack, rag = slack_listeners
+    event = {
+        "channel": "CTEST", "user": "UTEST", "ts": EVENT_TS, "thread_ts": THREAD_TS,
+        "text": f"<@UBOT> {QUESTION}",
+    }
+    root = {"ts": THREAD_TS, "user": "UHELP", "text": "The VPN certificate expired."}
+    reply = {"ts": EVENT_TS, "user": "UTEST", "text": QUESTION}
+    slack.conversations_replies.side_effect = [
+        {"messages": [root], "response_metadata": {"next_cursor": "page-two"}},
+        {"messages": [], "response_metadata": {"next_cursor": "page-three"}},
+        {"messages": [reply], "response_metadata": {"next_cursor": ""}},
+    ]
+
+    listeners["app_mention"](event, slack, {"team_id": "TTEST", "bot_user_id": "UBOT"})
+
+    store.assert_called_once_with(event)
+    assert slack.mock_calls == [
+        call.conversations_replies(channel="CTEST", ts=THREAD_TS, cursor=None, limit=200),
+        call.conversations_replies(channel="CTEST", ts=THREAD_TS, cursor="page-two", limit=200),
+        call.conversations_replies(channel="CTEST", ts=THREAD_TS, cursor="page-three", limit=200),
+    ]
+    assert rag.mock_calls == [
+        call.index_slack_thread([root, reply], "CTEST"),
+        call.submit_slack(
+            QUESTION, "CTEST", f"TTEST:thread:CTEST:{THREAD_TS}", f"TTEST:mention:CTEST:{EVENT_TS}", THREAD_TS,
+        ),
+    ]
+
+
+def test_mention_keeps_fetched_replies_when_a_later_page_fails(slack_listeners, store, caplog):
+    listeners, slack, rag = slack_listeners
+    event = {
+        "channel": "CTEST", "user": "UTEST", "ts": EVENT_TS, "thread_ts": THREAD_TS,
+        "text": f"<@UBOT> {QUESTION}",
+    }
+    root = {"ts": THREAD_TS, "user": "UHELP", "text": "The VPN certificate expired."}
+    slack.conversations_replies.side_effect = [
+        {"messages": [root], "response_metadata": {"next_cursor": "page-two"}},
+        RuntimeError("replies unavailable"),
+    ]
+
+    listeners["app_mention"](event, slack, {"team_id": "TTEST", "bot_user_id": "UBOT"})
+
+    store.assert_called_once_with(event)
+    assert slack.mock_calls == [
+        call.conversations_replies(channel="CTEST", ts=THREAD_TS, cursor=None, limit=200),
+        call.conversations_replies(channel="CTEST", ts=THREAD_TS, cursor="page-two", limit=200),
+    ]
+    assert "Error getting thread messages: replies unavailable" in caplog.text
+    assert rag.mock_calls == [
+        call.index_slack_thread([root], "CTEST"),
+        call.submit_slack(
+            QUESTION, "CTEST", f"TTEST:thread:CTEST:{THREAD_TS}", f"TTEST:mention:CTEST:{EVENT_TS}", THREAD_TS,
+        ),
+    ]
 
 
 @pytest.mark.parametrize(
