@@ -101,6 +101,30 @@ def test_mention_preserves_question_text(slack_listeners, store, text, bot_ident
     slack.chat_postMessage.assert_not_called()
 
 
+@pytest.mark.parametrize(
+    ("text", "thread_fields", "expected_thread"),
+    [("<@UBOT>", {}, EVENT_TS), ("  <@UBOT> \n", {"thread_ts": THREAD_TS}, THREAD_TS)],
+    ids=["top-level", "thread-reply"],
+)
+def test_mention_without_question_prompts_in_original_thread(
+    slack_listeners, store, text, thread_fields, expected_thread,
+):
+    listeners, slack, rag = slack_listeners
+    event = {"channel": "CTEST", "user": "UTEST", "ts": EVENT_TS, "text": text, **thread_fields}
+    slack.conversations_replies.return_value = {"messages": []}
+
+    listeners["app_mention"](event, slack, {"team_id": "TTEST", "bot_user_id": "UBOT"})
+
+    store.assert_called_once_with(event)
+    assert slack.mock_calls == [
+        call.chat_postMessage(
+            channel="CTEST", thread_ts=expected_thread,
+            text="How can I help you? Please provide a question.",
+        ),
+    ]
+    assert rag.mock_calls == []
+
+
 @pytest.mark.parametrize("thread_ts", [None, THREAD_TS], ids=["top-level", "thread-reply"])
 def test_dm_preserves_conversation_identity_and_reply_thread(slack_listeners, store, thread_ts):
     listeners, slack, rag = slack_listeners
