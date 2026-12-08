@@ -18,6 +18,7 @@ from slack_sdk import WebClient
 
 logger = logging.getLogger(__name__)
 THUMB_REACTIONS = {"thumbsup": "+1", "+1": "+1", "thumbsdown": "-1", "-1": "-1"}
+QUESTION_PROMPT = "How can I help you? Please provide a question."
 
 
 class SlackBot:
@@ -41,17 +42,23 @@ class SlackBot:
         def handle_mention(event, client, context):
             channel = event["channel"]
             thread = event.get("thread_ts") or event["ts"]
+            self._store_message(event)
+
+            question = event.get("text", "")
+            bot_user_id = context.get("bot_user_id")
+            if bot_user_id:
+                mention = f"<@{bot_user_id}>"
+                question = question.replace(f" {mention} ", " ").replace(mention, "")
+            question = question.strip()
+            if not question:
+                client.chat_postMessage(channel=channel, thread_ts=thread, text=QUESTION_PROMPT)
+                return
+
             team = context.get("team_id", "unknown")
             try:
-                self._store_message(event)
                 rag_engine.index_slack_thread(self._get_thread_messages(channel, thread), channel)
-                question = event.get("text", "")
-                bot_user_id = context.get("bot_user_id")
-                if bot_user_id:
-                    mention = f"<@{bot_user_id}>"
-                    question = question.replace(f" {mention} ", " ").replace(mention, "")
                 rag_engine.submit_slack(
-                    question.strip(), channel,
+                    question, channel,
                     f"{team}:thread:{channel}:{thread}",
                     f"{team}:mention:{channel}:{event['ts']}", thread,
                 )
@@ -84,7 +91,7 @@ class SlackBot:
             channel = command["channel_id"]
             question = command.get("text", "").strip()
             if not question:
-                client.chat_postMessage(channel=channel, text="How can I help you? Please provide a question.")
+                client.chat_postMessage(channel=channel, text=QUESTION_PROMPT)
                 return
             try:
                 team = command["team_id"]
