@@ -168,16 +168,24 @@ class SlackBot:
                 logger.error(f"Error handling file upload: {e}")
     
     def _get_thread_messages(self, channel_id: str, thread_ts: str) -> list:
-        """Retrieve all messages in a thread"""
+        """Retrieve available messages across all pages of a Slack thread."""
+        messages = []
+        cursor = None
         try:
-            result = self.client.conversations_replies(
-                channel=channel_id,
-                ts=thread_ts
-            )
-            return result.get("messages", [])
+            while True:
+                result = self.client.conversations_replies(
+                    channel=channel_id,
+                    ts=thread_ts,
+                    cursor=cursor,
+                    limit=200,
+                )
+                messages.extend(result.get("messages", []))
+                cursor = (result.get("response_metadata") or {}).get("next_cursor")
+                if not cursor:
+                    break
         except Exception as e:
             logger.error(f"Error getting thread messages: {e}")
-            return []
+        return messages
     
     def _store_message(self, event: Dict[str, Any]):
         """Store message in database"""
