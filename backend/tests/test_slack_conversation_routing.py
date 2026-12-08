@@ -1,10 +1,15 @@
 """Exercise Slack conversation routing through the registered bot handlers."""
 
+import json
 import os
 from unittest.mock import Mock, call, patch
 
 import pytest
+from slack_sdk.errors import SlackApiError
+from slack_sdk.web import SlackResponse
 from sqlalchemy.orm import Session
+
+from app.logging_config import JsonFormatter
 
 with (
     patch.dict(os.environ, {
@@ -122,13 +127,64 @@ def test_mention_keeps_fetched_replies_when_a_later_page_fails(slack_listeners, 
         call.conversations_replies(channel="CTEST", ts=THREAD_TS, cursor=None, limit=200),
         call.conversations_replies(channel="CTEST", ts=THREAD_TS, cursor="page-two", limit=200),
     ]
-    assert "Error getting thread messages: replies unavailable" in caplog.text
+    assert "Slack thread context retrieval stopped" in caplog.text
+    assert caplog.records[-1].error_type == "RuntimeError"
     assert rag.mock_calls == [
         call.index_slack_thread([root], "CTEST"),
         call.submit_slack(
             QUESTION, "CTEST", f"TTEST:thread:CTEST:{THREAD_TS}", f"TTEST:mention:CTEST:{EVENT_TS}", THREAD_TS,
         ),
     ]
+
+
+@pytest.mark.parametrize(
+    ("slack_error", "http_status", "has_first_page"),
+    [("missing_scope", 200, False), ("ratelimited", 429, True)],
+    ids=["missing-scope-on-first-page", "rate-limit-after-first-page"],
+)
+def test_mention_logs_incomplete_thread_context(
+    slack_listeners, store, caplog, slack_error, http_status, has_first_page,
+):
+    listeners, slack, rag = slack_listeners
+    event = {
+        "channel": "CTEST", "user": "UTEST", "ts": EVENT_TS, "thread_ts": THREAD_TS,
+        "text": f"<@UBOT> {QUESTION}",
+    }
+    fetched = []
+    responses = []
+    if has_first_page:
+        fetched.append({"ts": THREAD_TS, "user": "UHELP", "text": "Private thread context"})
+        responses.append({"messages": fetched, "response_metadata": {"next_cursor": "page-two"}})
+    response = SlackResponse(
+        client=slack, http_verb="GET", api_url="https://slack.com/api/conversations.replies",
+        req_args={}, status_code=http_status, headers={},
+        data={"ok": False, "error": slack_error, "detail": "Raw Slack response fixture"},
+    )
+    responses.append(SlackApiError("Thread fetch failed", response))
+    slack.conversations_replies.side_effect = responses
+
+    listeners["app_mention"](event, slack, {"team_id": "TTEST", "bot_user_id": "UBOT"})
+
+    store.assert_called_once_with(event)
+    assert rag.mock_calls == [
+        call.index_slack_thread(fetched, "CTEST"),
+        call.submit_slack(
+            QUESTION, "CTEST", f"TTEST:thread:CTEST:{THREAD_TS}", f"TTEST:mention:CTEST:{EVENT_TS}", THREAD_TS,
+        ),
+    ]
+    slack.chat_postMessage.assert_not_called()
+    [record] = caplog.records
+    rendered = JsonFormatter().format(record)
+    diagnostic = json.loads(rendered)
+    assert diagnostic["level"] == "ERROR"
+    assert diagnostic["message"] == "Slack thread context retrieval stopped"
+    assert diagnostic["channel_id"] == "CTEST"
+    assert diagnostic["thread_ts"] == THREAD_TS
+    assert diagnostic["messages_fetched"] == len(fetched)
+    assert diagnostic["slack_error"] == slack_error
+    assert diagnostic["slack_http_status"] == http_status
+    assert "Raw Slack response fixture" not in rendered
+    assert "Private thread context" not in rendered
 
 
 @pytest.mark.parametrize(
