@@ -14,6 +14,7 @@ from app.rag import rag_engine
 from slack_bolt import App
 from slack_bolt.adapter.socket_mode import SocketModeHandler
 from slack_sdk import WebClient
+from slack_sdk.errors import SlackApiError
 
 
 logger = logging.getLogger(__name__)
@@ -183,8 +184,21 @@ class SlackBot:
                 cursor = (result.get("response_metadata") or {}).get("next_cursor")
                 if not cursor:
                     break
-        except Exception as e:
-            logger.error(f"Error getting thread messages: {e}")
+        except Exception as exc:
+            fields = {
+                "channel_id": channel_id,
+                "thread_ts": thread_ts,
+                "messages_fetched": len(messages),
+                "error_type": type(exc).__name__,
+            }
+            if isinstance(exc, SlackApiError):
+                response = exc.response
+                fields["slack_http_status"] = response.status_code
+                if isinstance(response.data, dict):
+                    slack_error = response.data.get("error")
+                    if isinstance(slack_error, str):
+                        fields["slack_error"] = slack_error
+            logger.error("Slack thread context retrieval stopped", extra=fields)
         return messages
     
     def _store_message(self, event: Dict[str, Any]):

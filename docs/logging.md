@@ -89,6 +89,29 @@ there is no background queue or log shipper in this baseline.
   is a backstop, not proof that arbitrary user content is safe. Existing payload
   logging still needs review before claiming comprehensive sensitive-data controls.
 
+## Diagnose incomplete Slack thread context
+
+For a channel answer that seems to be missing thread replies, check the bot logs
+with `mise run logs-bot` on Compose. In JSON logs, look for
+`Slack thread context retrieval stopped` and match `channel_id` and `thread_ts`
+to the affected channel and thread.
+
+`messages_fetched` counts the messages received before the failure. A count of
+zero means this lookup supplied no thread messages. When the count is greater
+than zero, Wingman passes those messages to the thread indexer. Wingman still
+queues the question after a retrieval failure.
+
+| Log fields | What to check |
+|---|---|
+| `slack_error=missing_scope` | Check the installed Slack app's history scopes for the conversation type, such as `channels:history` for public channels or `groups:history` for private channels. |
+| `slack_error=no_permission` or `access_denied` | Check the app installation and whether the bot has access to the affected channel. |
+| `slack_http_status=429` or `slack_error=ratelimited` | Check recent logs for repeated rate limits and review the workspace's allowance for `conversations.replies`. |
+
+Slack API failures include the HTTP status and the Slack error code when
+available. The log omits the response body and message text. See Slack's
+[`conversations.replies` reference](https://docs.slack.dev/reference/methods/conversations.replies/)
+and [Web API rate limits](https://docs.slack.dev/apis/web-api/rate-limits/).
+
 ## Needed for stronger assessment evidence
 
 1. Deploy a log shipper/sink and configure rotation; record the real retention period.
