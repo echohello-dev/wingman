@@ -60,7 +60,7 @@ def test_mention_uses_thread_context_and_event_identity(slack_listeners, store, 
     messages = [{"ts": root_ts, "user": "UTEST", "text": QUESTION}]
     slack.conversations_replies.return_value = {"messages": messages}
 
-    listeners["app_mention"](event, slack, {"team_id": "TTEST"})
+    listeners["app_mention"](event, slack, {"team_id": "TTEST", "bot_user_id": "UBOT"})
 
     store.assert_called_once_with(event)
     slack.conversations_replies.assert_called_once_with(channel="CTEST", ts=root_ts)
@@ -70,6 +70,34 @@ def test_mention_uses_thread_context_and_event_identity(slack_listeners, store, 
             QUESTION, "CTEST", f"TTEST:thread:CTEST:{root_ts}", f"TTEST:mention:CTEST:{EVENT_TS}", root_ts,
         ),
     ]
+    slack.chat_postMessage.assert_not_called()
+
+
+@pytest.mark.parametrize(
+    ("text", "bot_identity", "question"),
+    [
+        ("Can you <@UBOT> help me reset VPN?", {"bot_user_id": "UBOT"}, "Can you help me reset VPN?"),
+        (f"{QUESTION} <@UBOT>", {"bot_user_id": "UBOT"}, QUESTION),
+        (
+            "Ask <@UHELP>, then check <https://example.com|the guide> <@UBOT> about VPN.",
+            {"bot_user_id": "UBOT"},
+            "Ask <@UHELP>, then check <https://example.com|the guide> about VPN.",
+        ),
+        ("Can <@UHELP> help with VPN?", {}, "Can <@UHELP> help with VPN?"),
+    ],
+    ids=["inline", "trailing", "other-slack-markup", "missing-bot-identity"],
+)
+def test_mention_preserves_question_text(slack_listeners, store, text, bot_identity, question):
+    listeners, slack, rag = slack_listeners
+    event = {"channel": "CTEST", "user": "UTEST", "ts": EVENT_TS, "text": text}
+    slack.conversations_replies.return_value = {"messages": []}
+
+    listeners["app_mention"](event, slack, {"team_id": "TTEST", **bot_identity})
+
+    store.assert_called_once_with(event)
+    rag.submit_slack.assert_called_once_with(
+        question, "CTEST", f"TTEST:thread:CTEST:{EVENT_TS}", f"TTEST:mention:CTEST:{EVENT_TS}", EVENT_TS,
+    )
     slack.chat_postMessage.assert_not_called()
 
 
