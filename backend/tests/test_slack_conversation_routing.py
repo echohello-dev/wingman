@@ -108,6 +108,50 @@ def test_mention_indexes_all_thread_pages_before_enqueuing(slack_listeners, stor
     ]
 
 
+@pytest.mark.parametrize(
+    ("returned_cursors", "requested_cursors"),
+    [
+        (["page-two", "page-two"], [None, "page-two"]),
+        (["page-two", "page-three", "page-two"], [None, "page-two", "page-three"]),
+    ],
+    ids=["repeated-cursor", "cursor-cycle"],
+)
+def test_mention_keeps_fetched_replies_when_a_cursor_repeats(
+    slack_listeners, store, caplog, returned_cursors, requested_cursors,
+):
+    listeners, slack, rag = slack_listeners
+    event = {
+        "channel": "CTEST", "user": "UTEST", "ts": EVENT_TS, "thread_ts": THREAD_TS,
+        "text": f"<@UBOT> {QUESTION}",
+    }
+    messages = [
+        {"ts": THREAD_TS, "user": "UHELP", "text": "The VPN certificate expired."},
+        {"ts": EVENT_TS, "user": "UTEST", "text": QUESTION},
+        {"ts": "1700000002.000001", "user": "UHELP", "text": "Use the IT portal."},
+    ][:len(returned_cursors)]
+    slack.conversations_replies.side_effect = [
+        {"messages": [message], "response_metadata": {"next_cursor": cursor}}
+        for message, cursor in zip(messages, returned_cursors, strict=True)
+    ]
+
+    listeners["app_mention"](event, slack, {"team_id": "TTEST", "bot_user_id": "UBOT"})
+
+    assert slack.mock_calls == [
+        call.conversations_replies(channel="CTEST", ts=THREAD_TS, cursor=cursor, limit=200)
+        for cursor in requested_cursors
+    ]
+    assert rag.mock_calls == [
+        call.index_slack_thread(messages, "CTEST"),
+        call.submit_slack(
+            QUESTION, "CTEST", f"TTEST:thread:CTEST:{THREAD_TS}", f"TTEST:mention:CTEST:{EVENT_TS}", THREAD_TS,
+        ),
+    ]
+    [record] = caplog.records
+    assert record.message == "Slack thread context retrieval stopped"
+    assert record.error_type == "RepeatedThreadCursorError"
+    assert record.messages_fetched == len(messages)
+
+
 def test_mention_keeps_fetched_replies_when_a_later_page_fails(slack_listeners, store, caplog):
     listeners, slack, rag = slack_listeners
     event = {

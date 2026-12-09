@@ -22,6 +22,10 @@ THUMB_REACTIONS = {"thumbsup": "+1", "+1": "+1", "thumbsdown": "-1", "-1": "-1"}
 QUESTION_PROMPT = "How can I help you? Please provide a question."
 
 
+class RepeatedThreadCursorError(Exception):
+    """Slack returned a pagination cursor already used for this thread."""
+
+
 class SlackBot:
     """Wingman Slack Bot with RAG capabilities"""
     
@@ -172,6 +176,7 @@ class SlackBot:
         """Retrieve available messages across all pages of a Slack thread."""
         messages = []
         cursor = None
+        seen_cursors = set()
         try:
             while True:
                 result = self.client.conversations_replies(
@@ -184,6 +189,9 @@ class SlackBot:
                 cursor = (result.get("response_metadata") or {}).get("next_cursor")
                 if not cursor:
                     break
+                if cursor in seen_cursors:
+                    raise RepeatedThreadCursorError
+                seen_cursors.add(cursor)
         except Exception as exc:
             fields = {
                 "channel_id": channel_id,
