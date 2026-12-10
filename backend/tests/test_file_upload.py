@@ -71,6 +71,9 @@ def file_upload(monkeypatch):
 def test_file_shared_saves_and_indexes_download_before_acknowledging(file_upload):
     listener, sessions, slack, download, index = file_upload
     download.get.return_value = httpx.Response(200, content=FILE_TEXT.encode())
+    slack.files_info.return_value["file"]["shares"]["public"]["COTHER"] = [
+        {"ts": "1700000000.000002"},
+    ]
     effects = Mock()
     effects.attach_mock(index, "index")
     effects.attach_mock(slack.reactions_add, "react")
@@ -91,6 +94,19 @@ def test_file_shared_saves_and_indexes_download_before_acknowledging(file_upload
     index.assert_called_once_with(title="vpn-guide.txt", content=FILE_TEXT, source="slack_upload:CTEST")
     slack.reactions_add.assert_called_once_with(channel="CTEST", timestamp=SHARE_TS, name="white_check_mark")
     assert [effect[0] for effect in effects.mock_calls] == ["index", "react"]
+
+
+def test_file_shared_without_a_share_in_the_event_channel_skips_acknowledgement(file_upload):
+    listener, _, slack, download, index = file_upload
+    download.get.return_value = httpx.Response(200, content=FILE_TEXT.encode())
+    slack.files_info.return_value["file"]["shares"]["public"] = {
+        "COTHER": [{"ts": "1700000000.000002"}],
+    }
+
+    listener(FILE_EVENT, say=Mock())
+
+    index.assert_called_once_with(title="vpn-guide.txt", content=FILE_TEXT, source="slack_upload:CTEST")
+    slack.reactions_add.assert_not_called()
 
 
 def test_file_shared_failed_download_skips_saving_indexing_and_acknowledgement(file_upload):
