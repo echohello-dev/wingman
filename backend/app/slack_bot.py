@@ -60,8 +60,16 @@ class SlackBot:
                 return
 
             team = context.get("team_id", "unknown")
+            messages = self._get_thread_messages(channel, thread)
             try:
-                rag_engine.index_slack_thread(self._get_thread_messages(channel, thread), channel)
+                rag_engine.index_slack_thread(messages, channel)
+            except Exception as exc:
+                logger.error(
+                    "Slack thread context indexing failed",
+                    extra={"channel_id": channel, "thread_ts": thread, "error_type": type(exc).__name__},
+                )
+
+            try:
                 rag_engine.submit_slack(
                     question, channel,
                     f"{team}:thread:{channel}:{thread}",

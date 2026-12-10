@@ -231,6 +231,46 @@ def test_mention_logs_incomplete_thread_context(
     assert "Private thread context" not in rendered
 
 
+@pytest.mark.parametrize("queue_fails", [False, True], ids=["queued", "queue-failure"])
+def test_mention_attempts_queueing_after_thread_indexing_fails(slack_listeners, store, caplog, queue_fails):
+    listeners, slack, rag = slack_listeners
+    event = {
+        "channel": "CTEST", "user": "UTEST", "ts": EVENT_TS, "thread_ts": THREAD_TS,
+        "text": f"<@UBOT> {QUESTION}",
+    }
+    messages = [{"ts": THREAD_TS, "user": "UHELP", "text": "Private thread context"}]
+    slack.conversations_replies.return_value = {"messages": messages}
+    rag.index_slack_thread.side_effect = RuntimeError("Private indexing error details")
+    if queue_fails:
+        rag.submit_slack.side_effect = RuntimeError("queue unavailable")
+
+    listeners["app_mention"](event, slack, {"team_id": "TTEST", "bot_user_id": "UBOT"})
+
+    store.assert_called_once_with(event)
+    assert rag.mock_calls == [
+        call.index_slack_thread(messages, "CTEST"),
+        call.submit_slack(
+            QUESTION, "CTEST", f"TTEST:thread:CTEST:{THREAD_TS}", f"TTEST:mention:CTEST:{EVENT_TS}", THREAD_TS,
+        ),
+    ]
+    diagnostic = json.loads(JsonFormatter().format(caplog.records[0]))
+    assert diagnostic["level"] == "ERROR"
+    assert diagnostic["message"] == "Slack thread context indexing failed"
+    assert diagnostic["channel_id"] == "CTEST"
+    assert diagnostic["thread_ts"] == THREAD_TS
+    assert diagnostic["error_type"] == "RuntimeError"
+    assert "Private indexing error details" not in caplog.text
+    if queue_fails:
+        assert caplog.messages[-1] == "Failed to enqueue mention"
+        slack.chat_postMessage.assert_called_once_with(
+            channel="CTEST", thread_ts=THREAD_TS,
+            text="I couldn't queue your question. Please try again.",
+        )
+    else:
+        assert caplog.messages == ["Slack thread context indexing failed"]
+        slack.chat_postMessage.assert_not_called()
+
+
 @pytest.mark.parametrize(
     ("text", "bot_identity", "question"),
     [
