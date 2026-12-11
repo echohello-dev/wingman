@@ -160,18 +160,16 @@ class SlackBot:
                 success = self._process_and_index_file(file_data, channel_id, user_id)
                 
                 if success:
-                    # React to the file to indicate it was indexed
-                    if file_data.get("shares"):
-                        # Get the message timestamp from shares
-                        for channel, shares in file_data.get("shares", {}).get("public", {}).items():
-                            if shares:
-                                ts = shares[0].get("ts")
-                                if ts:
-                                    self.client.reactions_add(
-                                        channel=channel,
-                                        timestamp=ts,
-                                        name="white_check_mark"
-                                    )
+                    shares = file_data.get("shares") or {}
+                    public_shares = shares.get("public") or {}
+                    channel_shares = public_shares.get(channel_id)
+                    share_ts = channel_shares[0].get("ts") if channel_shares else None
+                    if share_ts:
+                        self.client.reactions_add(
+                            channel=channel_id,
+                            timestamp=share_ts,
+                            name="white_check_mark",
+                        )
                     
                     logger.info(f"Successfully indexed file: {file_data.get('name')}")
                 else:
